@@ -6,7 +6,7 @@ Author: **Viacheslav D**
 
 Website: [www.SEOlogia.pro](https://www.SEOlogia.pro)
 
-Within a project, one session is the **Captain** and the rest are **Executors**. The Captain sees and controls the Executors' progress through two-way messaging, interruption, and redirection. A workspace **Director** orchestrates every project with aggregated reports. The plugin enforces **time budgets**, **loop avoidance**, and **attempt limits**, and can **find sessions that already worked on a topic** to reuse them — or **create new, correctly named sessions** when none exist.
+Within a project, one session is the **Captain** and the rest are **Executors**. The Captain sees and controls the Executors' progress through two-way messaging, interruption, and redirection. A workspace **Admiral** (the former "Director") commands every project's Captain with aggregated reports. The plugin enforces **time budgets**, **loop avoidance**, and **attempt limits**, and can **find sessions that already worked on a topic** to reuse them — or **create new, correctly named sessions** when none exist.
 
 ## Install
 
@@ -45,13 +45,13 @@ Per-project overrides are set through `captain_project_update` `settings`.
 ## Tools
 
 - Management: `captain_project_create`, `captain_project_list`, `captain_project_update`, `captain_project_delete`, `captain_set_director`, `captain_list_sessions`, `captain_config`
-- Captain/Director: `captain_status`, `captain_progress`, `captain_message`, `captain_interrupt`, `captain_redirect`, `captain_find_sessions`, `captain_delegate`
+- Captain/Admiral: `captain_status`, `captain_progress`, `captain_message`, `captain_interrupt`, `captain_redirect`, `captain_find_sessions`, `captain_delegate`
 - Executor: `executor_report`
-- Director: `director_report`, `director_delegate`
+- Admiral: `director_report`, `director_delegate`
 
 ## How it works
 
-- Project state and the Director designation are stored in a durable Cordis **storage domain** (`sessioncaptain`).
+- Project state and the Admiral designation are stored in a durable Cordis **storage domain** (`sessioncaptain`).
 - Control runs over live agents (`ctx.agents`): messaging via `agent.followup`, interruption via `agent.cancel`, and monitoring via `agent/status`.
 - Session reuse uses the host `sessionQuery` service (`searchSessions` + `readTitleSnapshots`); new sessions are created with `ctx.agents.create` and attached to the project's workspace.
 

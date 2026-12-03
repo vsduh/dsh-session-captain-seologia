@@ -8,7 +8,7 @@ Author: Viacheslav D — [www.SEOlogia.pro](https://www.SEOlogia.pro)
 
 - A **project** is a named group of sessions: one **Captain** and several **Executors**.
 - The **Captain** monitors Executors (live/running state, attempts, loop warnings) and controls them — send messages, interrupt, or redirect to a new approach. Communication is two-way: Executors report back with `executor_report`.
-- A workspace **Director** orchestrates every project with an aggregated report and can delegate work globally.
+- A workspace **Admiral** commands every project's Captain with an aggregated report and can delegate work globally.
 - **Time budgets** — separately for the Captain and for Executors, per attempt and per session.
 - **Loop avoidance** — a session that repeats the same tool calls or the same answer is nudged to change approach, then interrupted if it keeps looping.
 - **Attempt limits** — after a configured number of attempts a session must change approach.
@@ -34,7 +34,7 @@ The exact tool names are listed in Settings → Session captain for advanced use
 
 Actions respect the session's permission preset, mirroring the harness sandbox modes:
 
-- Read-only: list, status, find, and the Director report.
+- Read-only: list, status, find, and the Admiral report.
 - Workspace write: project management, messaging, delegation, and session creation.
 - Full access: interrupt, redirect, and project deletion.
 
