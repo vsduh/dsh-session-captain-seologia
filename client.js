@@ -250,7 +250,7 @@ window.__ModuleLoader__.load({
       const theme = props.theme || 'maritime';
       const key = role === 'none' ? 'link' : ((THEME_ROLE_ICONS[theme] || THEME_ROLE_ICONS.maritime)[role] || 'person');
       const d = ICONS[key] || ICONS.person;
-      const color = role === 'admiral' || role === 'captain' ? 'var(--dsw-alias-brand-primary)' : role === 'executor' ? 'var(--dsw-alias-label-secondary)' : 'var(--dsw-alias-label-tertiary)';
+      const color = role === 'admiral' || role === 'captain' ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)';
       return h('svg', { viewBox: '0 0 24 24', width: 18, height: 18, fill: 'currentColor', 'aria-hidden': 'true', style: { display: 'block', color } }, h('path', { d }));
     }
     function useRole(sessionId) {
