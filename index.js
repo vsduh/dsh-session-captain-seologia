@@ -682,13 +682,36 @@ export async function apply(ctx, config) {
     whenCaptain,
   )
 
+  const ADMIRAL_EXECUTOR_IDLE_MS = 10 * 60 * 1000
+  async function admiralMayTouchExecutor(caller, project, targetSessionId, emergency) {
+    if (roleOf(caller.id) !== 'director') return { ok: true }
+    if (project.captainSessionId === targetSessionId) return { ok: true }
+    if (!(project.memberSessionIds ?? []).includes(targetSessionId)) return { ok: true }
+    if (!project.captainSessionId) return { ok: true }
+    const captain = liveAgent(project.captainSessionId)
+    if (!captain) return { ok: true }
+    const sq = ctx.get('sessionQuery')
+    if (sq) {
+      try {
+        const progress = await sessionProgress(sq, project.captainSessionId)
+        const lastAt = Math.max(progress.lastAssistantAt ?? 0, progress.lastToolAt ?? 0) || null
+        const idleMs = lastAt ? Date.now() - lastAt : null
+        if (idleMs !== null && idleMs > ADMIRAL_EXECUTOR_IDLE_MS) return { ok: true }
+      } catch (e) { /* ignore */ }
+    }
+    if (emergency) return { ok: true }
+    return { ok: false, reason: 'The Admiral manages project Captains. Direct contact with an Executor is reserved for emergencies: (a) no Captain or the Captain is not live, (b) the Captain has been unresponsive for more than 10 minutes, (c) the call passes emergency=true with a reason (safety, irreversible action, loop). Otherwise, message the project Captain.' }
+  }
+
   registerTool(
     'captain_message',
-    'Send a message to one of the project\'s sessions. Two-way: the recipient can answer with executor_report or captain_message.',
+    'Send a message to one of the project\'s sessions. The Captain messages Executors; the Admiral (Director) normally messages project Captains only — direct Executor contact is an emergency and requires emergency=true with a reason.',
     { type: 'object', properties: {
       project_id: { type: 'string' },
       target_session_id: { type: 'string' },
       text: { type: 'string', description: 'Message content.' },
+      emergency: { type: 'boolean', description: 'Admiral only: contact an Executor directly (emergency cases).' },
+      reason: { type: 'string', description: 'Admiral only: short emergency reason recorded with the message.' },
     }, required: ['project_id', 'target_session_id', 'text'] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_message')
@@ -697,6 +720,10 @@ export async function apply(ctx, config) {
       if (!p) throw new Error(`project "${args.project_id}" not found`)
       if (roleOf(caller.id) !== 'director' && p.captainSessionId !== caller.id) {
         throw new Error('only the project Captain (or the Director) may message members')
+      }
+      if (roleOf(caller.id) === 'director') {
+        const gate = await admiralMayTouchExecutor(caller, p, args.target_session_id, args.emergency)
+        if (!gate.ok) throw new Error(gate.reason)
       }
       const inProject = args.target_session_id === p.captainSessionId || (p.memberSessionIds ?? []).includes(args.target_session_id)
       if (!inProject && roleOf(caller.id) !== 'director') throw new Error('target session is not a member of this project')
@@ -735,8 +762,13 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_redirect',
-    'Interrupt an Executor and inject a new instruction that replaces the previous approach.',
-    { type: 'object', properties: { target_session_id: { type: 'string' }, instruction: { type: 'string' } }, required: ['target_session_id', 'instruction'] },
+    'Interrupt an Executor and inject a new instruction that replaces the previous approach. The Admiral normally redirects project Captains; a direct Executor redirect is an emergency and requires emergency=true.',
+    { type: 'object', properties: {
+      target_session_id: { type: 'string' },
+      instruction: { type: 'string' },
+      emergency: { type: 'boolean', description: 'Admiral only: redirect an Executor directly (emergency).' },
+      reason: { type: 'string', description: 'Admiral only: emergency reason.' },
+    }, required: ['target_session_id', 'instruction'] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_redirect')
       requireMode(caller, 'danger-full-access')
@@ -745,6 +777,16 @@ export async function apply(ctx, config) {
       }
       const role = roleOf(caller.id)
       if (role !== 'director' && role !== 'captain') throw new Error('caller is not a Captain or Director')
+      if (role === 'director') {
+        let project = null
+        for (const p of projects.values()) {
+          if (p.captainSessionId === args.target_session_id || (p.memberSessionIds ?? []).includes(args.target_session_id)) { project = p; break }
+        }
+        if (project) {
+          const gate = await admiralMayTouchExecutor(caller, project, args.target_session_id, args.emergency)
+          if (!gate.ok) throw new Error(gate.reason)
+        }
+      }
       return redirect(args.target_session_id, args.instruction)
     },
     whenCaptain,
@@ -1051,7 +1093,7 @@ export async function apply(ctx, config) {
     text: ({ agent }) => {
       const role = roleOf(agent?.id)
       if (role === 'captain') return 'You are the Captain of an orchestration project. Use captain_status, captain_message, captain_interrupt, captain_redirect, captain_find_sessions, and captain_delegate to monitor and control your Executor sessions. Wait for Executor results before finalising the project outcome.'
-      if (role === 'director') return 'You are the workspace Admiral (the global commander over all project Captains). Use director_report for an aggregated view and director_delegate to assign tasks globally; you may also use the captain_* tools on any project.'
+      if (role === 'director') return 'You are the workspace Admiral (the global commander over all projects). You see every project and manage its Captain: use director_report for an aggregated view, director_delegate to assign work globally, and captain_message/captain_redirect to talk to a project Captain. Do NOT contact Executor sessions directly in normal operation — Executors report to their Captain. Direct Executor contact is allowed only in emergencies: (a) the project has no Captain or the Captain is not live, (b) the Captain has been unresponsive for more than 10 minutes, (c) a safety-critical or irreversible action is imminent, (d) the Captain explicitly escalates to you. In those cases set emergency=true and pass a short reason; otherwise always route through the Captain.'
       if (role === 'executor') return 'You are an Executor in an orchestration project. Report progress and results to your Captain with executor_report. If you detect that you are repeating the same actions without progress, change your approach and try a different solution.'
       return ''
     },
