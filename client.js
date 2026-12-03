@@ -499,14 +499,14 @@ window.__ModuleLoader__.load({
           order: 60,
           label: () => t('title'),
         }, (props) => h(Section, { t, ...props }))), 'session-captain: settings page');
-        ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
-          name: 'conversation.session.header.utilities',
+        ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+          name: 'conversation.session.header.actions',
           id: 'session-captain',
           order: 1000,
           label: () => t('title'),
         }, (props) => h(HeaderButton, { t, ...props }))), 'session-captain: header entry');
-        ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
-          name: 'conversation.session.header.utilities',
+        ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+          name: 'conversation.session.header.actions',
           id: 'session-captain-share',
           order: 990,
           label: () => tr(t, 'shareTitle', 'Share'),
