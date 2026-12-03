@@ -19,13 +19,15 @@ Author: Viacheslav D — [www.SEOlogia.pro](https://www.SEOlogia.pro)
 
 ## Usage
 
-1. In a session, call `captain_project_create` — it becomes the Captain of a new project.
-2. Add Executors with `captain_project_update` (`member_session_ids`); use `captain_list_sessions` to see session ids, titles, and roles.
-3. Delegate with `captain_delegate` (reuses a matching session or creates a named one).
-4. Optionally designate a Director with `captain_set_director`.
-5. Tune budgets and loop/attempt settings in the plugin configuration or per project.
+Everything happens in the normal chat — you tell the agent what you need, and it handles the technical part.
 
-All tools are listed in the Settings → Session captain page.
+1. “Make this session the captain of project …” — the project is created.
+2. “Add sessions … to the project” — they become executors.
+3. “Assign task …” — the agent finds a matching session or creates a new one.
+4. “Show project status / stop session …” — the captain monitors and controls the team.
+5. Tune budgets and loop/attempt settings in Settings → Session captain, or per project.
+
+The exact tool names are listed in Settings → Session captain for advanced use.
 
 ## Permissions
 
