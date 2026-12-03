@@ -60,6 +60,13 @@ window.__ModuleLoader__.load({
         how1: '«Сделай эту сессию капитаном проекта …» — проект создан.',
         how2: '«Добавь в проект сессии …» — так подключаются исполнители.',
         how3: '«Передай задачу …» — агент найдёт подходящую сессию или создаст новую.',
+        roleTitle: 'Роль',
+        makeCaptain: 'Сделать эту сессию «Капитаном»',
+        captainWarn: 'В проекте только один капитан. Если ранее был назначен другой капитан, он станет исполнителем.',
+        captainAsk: 'Всё равно сделать эту сессию капитаном?',
+        yesCaptain: 'Да, сделать капитаном',
+        cancel: 'Отмена',
+        captainDone: 'Готово: эта сессия теперь капитан проекта',
         cfg_captainAttemptBudgetMinutes: 'Минут на попытку (капитан)',
         cfg_executorAttemptBudgetMinutes: 'Минут на попытку (исполнитель)',
         cfg_captainSessionBudgetMinutes: 'Минут на сессию (капитан)',
@@ -77,6 +84,13 @@ window.__ModuleLoader__.load({
         how1: '“Make this session the captain of project …” — the project is created.',
         how2: '“Add sessions … to the project” — they become executors.',
         how3: '“Assign task …” — the agent finds a matching session or creates a new one.',
+        roleTitle: 'Role',
+        makeCaptain: 'Make this session the Captain',
+        captainWarn: 'A project has only one Captain. If another Captain was assigned before, that session becomes an Executor.',
+        captainAsk: 'Make this session the Captain anyway?',
+        yesCaptain: 'Yes, make it the Captain',
+        cancel: 'Cancel',
+        captainDone: 'Done: this session is now the project Captain',
         cfg_captainAttemptBudgetMinutes: 'Captain attempt minutes',
         cfg_executorAttemptBudgetMinutes: 'Executor attempt minutes',
         cfg_captainSessionBudgetMinutes: 'Captain session minutes',
@@ -150,6 +164,35 @@ window.__ModuleLoader__.load({
         notice ? h('p', { className: 'sc-notice' }, notice) : null,
         error ? h('p', { className: 'sc-error' }, error) : null);
     }
+    function CaptainPanel(props) {
+      const t = props.t;
+      const sessionId = props.sessionId;
+      const [stage, setStage] = React.useState('idle');
+      const [message, setMessage] = React.useState(null);
+      function makeCaptain() {
+        if (!sessionId) { setStage('error'); setMessage('session id unavailable'); return; }
+        setStage('saving');
+        fetch('/session-captain/captain', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId }) })
+          .then(r => r.json()).then(data => {
+            if (data && data.ok) { setStage('done'); setMessage(data.project ? data.project.name : null); }
+            else { setStage('error'); setMessage((data && data.reason) || 'failed'); }
+          }).catch(err => { setStage('error'); setMessage(String(err)); });
+      }
+      if (stage === 'saving') return h('p', { className: 'sc-fade' }, tr(t, 'loadingLabel', 'Loading…'));
+      if (stage === 'done') return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')), h('p', { className: 'sc-notice' }, tr(t, 'captainDone', 'This session is now the Captain.') + (message ? ' (' + message + ')' : '')));
+      if (stage === 'error') return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')), h('p', { className: 'sc-error' }, String(message)), h('button', { type: 'button', className: 'sc-btn', onClick: () => setStage('idle') }, tr(t, 'cancel', 'Cancel')));
+      if (stage === 'confirm') {
+        return h('div', { className: 'sc-block' },
+          h('p', { className: 'sc-p' }, tr(t, 'captainWarn', 'A project has only one Captain. If another Captain was assigned before, that session becomes an Executor.')),
+          h('p', { className: 'sc-p' }, tr(t, 'captainAsk', 'Make this session the Captain anyway?')),
+          h('div', { className: 'sc-actions' },
+            h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: makeCaptain }, tr(t, 'yesCaptain', 'Yes, make it the Captain')),
+            h('button', { type: 'button', className: 'sc-btn', onClick: () => setStage('idle') }, tr(t, 'cancel', 'Cancel'))));
+      }
+      return h('div', { className: 'sc-block' },
+        h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')),
+        h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: () => setStage('confirm') }, tr(t, 'makeCaptain', 'Make this session the Captain')));
+    }
     function HeaderButton(props) {
       const t = props.t;
       const [open, setOpen] = React.useState(false);
@@ -159,7 +202,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'sc-modal-head' },
                 h('h2', { className: 'sc-h2' }, t('title')),
                 h('button', { type: 'button', className: 'sc-btn-icon', onClick: () => setOpen(false), 'aria-label': 'Close' }, '✕')),
-              h('div', { className: 'sc-modal-body' }, h(ConfigForm, { t, key: 'header-config' }))))
+              h('div', { className: 'sc-modal-body' }, h(CaptainPanel, { t, sessionId: props.sessionId, key: 'captain' }), h(ConfigForm, { t, key: 'header-config' }))))
         : null;
       const mounted = dialog && createPortal && typeof document !== 'undefined' ? createPortal(dialog, document.body) : dialog;
       return h('span', { className: 'sc-actions' },
