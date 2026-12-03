@@ -296,6 +296,20 @@ export async function apply(ctx, config) {
     }
   }
 
+  /** Read session titles for a set of ids (best-effort; titles are optional). */
+  async function readTitles(ids) {
+    const map = new Map()
+    const sq = ctx.get('sessionQuery')
+    if (!sq || ids.length === 0) return map
+    try {
+      const results = await sq.readTitleSnapshots([...new Set(ids)])
+      for (const r of results) {
+        if (r.status === 'fulfilled') map.set(r.sessionId, r.value?.title?.title ?? null)
+      }
+    } catch { /* optional */ }
+    return map
+  }
+
   async function createSession(name, task, cwd, modelSelection) {
     const sessionId = `session-${randomUUID()}`
     const handle = await ctx.agents.create({
@@ -373,7 +387,7 @@ export async function apply(ctx, config) {
         name: args.name,
         cwd,
         captainSessionId: captain,
-        memberSessionIds: args.member_session_ids ?? [],
+        memberSessionIds: [...new Set(args.member_session_ids ?? [])],
         createdAt: now,
         updatedAt: now,
       }
@@ -423,7 +437,7 @@ export async function apply(ctx, config) {
         ...current,
         ...(args.name !== undefined ? { name: args.name } : {}),
         ...(args.captain_session_id !== undefined ? { captainSessionId: args.captain_session_id } : {}),
-        ...(args.member_session_ids !== undefined ? { memberSessionIds: args.member_session_ids } : {}),
+        ...(args.member_session_ids !== undefined ? { memberSessionIds: [...new Set(args.member_session_ids)] } : {}),
         ...(args.settings !== undefined ? { settings: { ...(current.settings ?? {}), ...args.settings } } : {}),
         updatedAt: new Date().toISOString(),
       }
@@ -469,6 +483,33 @@ export async function apply(ctx, config) {
     },
   )
 
+  registerTool(
+    'captain_list_sessions',
+    'List sessions in the workspace with their ids, titles, live state, and project role, so you can pick a Captain and Executors or discover sessions not yet in a project.',
+    { type: 'object', properties: {
+      cwd: { type: 'string', description: 'Workspace directory to list; defaults to the caller session directory.' },
+    } },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'captain_list_sessions')
+      const sq = ctx.get('sessionQuery')
+      if (!sq) return { ok: false, reason: 'session listing is unavailable in this deployment' }
+      const cwd = args.cwd ?? caller.session.header.cwd
+      const records = await sq.listSessions()
+      const inWorkspace = records.filter(r => r.header.cwd === cwd && r.header.origin !== 'subagent')
+      const titleById = await readTitles(inWorkspace.map(r => r.header.id))
+      return {
+        ok: true,
+        cwd,
+        sessions: inWorkspace.map(r => ({
+          sessionId: r.header.id,
+          title: titleById.get(r.header.id) ?? null,
+          live: r.live,
+          role: roleOf(r.header.id),
+        })),
+      }
+    },
+  )
+
   // ---- Captain / Director tools ----
 
   registerTool(
@@ -491,10 +532,12 @@ export async function apply(ctx, config) {
         throw new Error('only the project Captain (or the Director) may read its status')
       }
       const memberIds = [p.captainSessionId, ...(p.memberSessionIds ?? [])]
+      const titleById = await readTitles(memberIds)
       const members = memberIds.map(id => {
         const agent = liveAgent(id)
         return {
           sessionId: id,
+          title: titleById.get(id) ?? null,
           role: id === p.captainSessionId ? 'captain' : 'executor',
           live: !!agent,
           running: agent ? agent.status === 'running' : false,
@@ -651,6 +694,9 @@ export async function apply(ctx, config) {
     'Aggregated report over every project in the workspace: membership, live/running state, budgets, attempts, and loop warnings.',
     { type: 'object', properties: {} },
     async () => {
+      const allIds = []
+      for (const [, p] of projects.entries()) allIds.push(p.captainSessionId, ...(p.memberSessionIds ?? []))
+      const titleById = await readTitles([...new Set(allIds)])
       const summary = [...projects.entries()].map(([, p]) => ({
         id: p.id,
         name: p.name,
@@ -659,6 +705,7 @@ export async function apply(ctx, config) {
           const agent = liveAgent(id)
           return {
             sessionId: id,
+            title: titleById.get(id) ?? null,
             role: id === p.captainSessionId ? 'captain' : 'executor',
             live: !!agent,
             running: agent ? agent.status === 'running' : false,
