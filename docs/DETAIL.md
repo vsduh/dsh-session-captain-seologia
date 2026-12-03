@@ -13,6 +13,9 @@ Author: Viacheslav D — [www.SEOlogia.pro](https://www.SEOlogia.pro)
 - **Loop avoidance** — a session that repeats the same tool calls or the same answer is nudged to change approach, then interrupted if it keeps looping.
 - **Attempt limits** — after a configured number of attempts a session must change approach.
 - **Find or create** — `captain_delegate` / `director_delegate` search sessions that already worked on a topic and reuse them, or create a new, correctly named session.
+- **List sessions** — `captain_list_sessions` shows session ids, titles, live state, and project roles (filters: live only, unassigned only, exclude automated sessions).
+- **Progress** — `captain_progress` shows each member's last assistant text, last tool call, and idle time.
+- **Settings** — `captain_config` reads or changes global settings; the Settings → Session captain page provides a GUI form for the same values.
 
 ## Usage
 
