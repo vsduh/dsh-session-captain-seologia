@@ -1,0 +1,807 @@
+/**
+ * dsh-session-captain — Host half.
+ *
+ * A project orchestrator for DeepSeek Harness. Within a project, one session is
+ * the Captain and the rest are Executors. A workspace-level Director orchestrates
+ * every project with aggregated reports. Two-way messaging, monitoring, and
+ * control (interrupt / redirect) run over live agents; time budgets, loop
+ * avoidance, and attempt limits are enforced by the engine.
+ *
+ * Plain ESM with a single builtin import: a profile-installed bundle resolves
+ * packages that live inside the app archive (the `@deepseek-ai/*` scope and
+ * `zod`) only through the `ctx` services, so tool definitions, messages, and
+ * the storage-domain spec are constructed here by hand.
+ */
+
+import { randomUUID } from 'node:crypto'
+
+// ---------------------------------------------------------------------------
+// Configuration defaults (the patch `config` is passed through unvalidated)
+// ---------------------------------------------------------------------------
+
+const DEFAULTS = {
+  captainAttemptBudgetMinutes: 20,
+  executorAttemptBudgetMinutes: 10,
+  captainSessionBudgetMinutes: 240,
+  executorSessionBudgetMinutes: 120,
+  avoidLooping: true,
+  loopThreshold: 3,
+  maxApproachChanges: 2,
+  maxAttempts: 5,
+}
+
+// ---------------------------------------------------------------------------
+// Minimal zod-compatible validators for the storage-domain record schemas.
+// The domain facility only needs `.parse` and `.safeParse` (`.safeParse(null)`
+// must be `{ success: false }` for the global schema).
+// ---------------------------------------------------------------------------
+
+const OK = null
+const isStr = v => (typeof v === 'string' && v.length > 0) ? OK : 'must be a non-empty string'
+const isStrArray = v => (Array.isArray(v) && v.every(x => typeof x === 'string')) ? OK : 'must be an array of strings'
+const isNum = v => (typeof v === 'number' && Number.isFinite(v)) ? OK : 'must be a finite number'
+const isBool = v => (typeof v === 'boolean') ? OK : 'must be a boolean'
+const opt = check => v => (v === undefined) ? OK : check(v)
+
+function objValidator(shape) {
+  return value => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return 'must be an object'
+    for (const [key, check] of Object.entries(shape)) {
+      if (value[key] !== undefined) {
+        const error = check(value[key])
+        if (error !== OK) return `${key}: ${error}`
+      }
+    }
+    return OK
+  }
+}
+
+function makeSchema(validate) {
+  return {
+    parse(value) {
+      const error = validate(value)
+      if (error !== OK) throw new Error(`invalid record: ${error}`)
+      return value
+    },
+    safeParse(value) {
+      const error = validate(value)
+      return error === OK
+        ? { success: true, data: value }
+        : { success: false, error: { issues: [] } }
+    },
+  }
+}
+
+const projectSchema = makeSchema(objValidator({
+  id: isStr,
+  name: isStr,
+  cwd: opt(isStr),
+  captainSessionId: isStr,
+  memberSessionIds: opt(isStrArray),
+  settings: opt(objValidator({
+    captainAttemptBudgetMinutes: isNum,
+    executorAttemptBudgetMinutes: isNum,
+    captainSessionBudgetMinutes: isNum,
+    executorSessionBudgetMinutes: isNum,
+    avoidLooping: isBool,
+    loopThreshold: isNum,
+    maxApproachChanges: isNum,
+    maxAttempts: isNum,
+  })),
+  createdAt: isStr,
+  updatedAt: isStr,
+}))
+
+const directorSchema = makeSchema(objValidator({ directorSessionId: opt(isStr) }))
+
+const domainSpec = {
+  name: 'sessioncaptain',
+  version: 1,
+  global: { schema: directorSchema, initial: {} },
+  tables: { projects: { valueSchema: projectSchema } },
+}
+
+// ---------------------------------------------------------------------------
+// Message helpers (a UserMessage is a plain, cloneable object)
+// ---------------------------------------------------------------------------
+
+function userMsg(text, form, summary) {
+  const source = form === 'notice'
+    ? { kind: 'session-captain', form: 'notice', summary }
+    : { kind: 'session-captain', form }
+  return { id: `msg-${randomUUID()}`, role: 'user', content: [{ type: 'text', text }], source }
+}
+const relay = text => userMsg(text, 'relay')
+const notice = (text, summary) => userMsg(text, 'notice', summary)
+
+function shortTitle(text, max = 60) {
+  const one = String(text ?? '').replace(/\s+/g, ' ').trim()
+  if (!one) return 'task'
+  return one.length <= max ? one : `${one.slice(0, max - 1)}…`
+}
+
+function canonicalize(value) {
+  if (Array.isArray(value)) return JSON.stringify(value.map(canonicalize))
+  if (value !== null && typeof value === 'object') {
+    const sorted = {}
+    for (const key of Object.keys(value).sort()) sorted[key] = canonicalize(value[key])
+    return JSON.stringify(sorted)
+  }
+  return JSON.stringify(value)
+}
+
+// ---------------------------------------------------------------------------
+// apply
+// ---------------------------------------------------------------------------
+
+export const inject = ['storageDomain', 'agents', 'tools', 'systemPrompt']
+
+export async function apply(ctx, config) {
+  const cfg = { ...DEFAULTS, ...(config ?? {}) }
+  const domain = await ctx.storageDomain.open(domainSpec)
+  ctx.effect(() => async () => { await domain.close() })
+
+  const projects = domain.table('projects')
+  const state = {
+    ctx,
+    cfg,
+    domain,
+    projects,
+    directorSessionId: domain.global.get().directorSessionId,
+    captainProjects: new Map(), // sessionId -> Set<projectId>
+    memberProject: new Map(), // sessionId -> projectId
+    loopChains: new WeakMap(), // agent -> { key, count }
+    textChains: new WeakMap(), // agent -> { key, count }
+    attempts: new Map(), // sessionId -> count
+    approachChanges: new Map(), // sessionId -> count
+    attemptStart: new Map(), // sessionId -> { startedAt }
+    timers: new Map(), // sessionId -> { attempt, hard, startedAt }
+    sessionRunMs: new Map(), // sessionId -> cumulative ms
+    assistantText: new Map(), // sessionId -> accumulated text
+  }
+
+  function rebuildIndex() {
+    state.captainProjects = new Map()
+    state.memberProject = new Map()
+    for (const [id, p] of projects.entries()) {
+      const set = state.captainProjects.get(p.captainSessionId) ?? new Set()
+      set.add(id)
+      state.captainProjects.set(p.captainSessionId, set)
+      for (const m of p.memberSessionIds ?? []) state.memberProject.set(m, id)
+    }
+  }
+  rebuildIndex()
+
+  function roleOf(sessionId) {
+    if (sessionId === undefined) return 'none'
+    if (state.directorSessionId !== undefined && sessionId === state.directorSessionId) return 'director'
+    if (state.captainProjects.has(sessionId)) return 'captain'
+    if (state.memberProject.has(sessionId)) return 'executor'
+    return 'none'
+  }
+
+  const liveAgent = sessionId => ctx.agents.get(sessionId)
+
+  // -------------------------------------------------------------------------
+  // Permission model: mirror the harness sandbox modes and approval warnings.
+  // read-only < workspace-write < danger-full-access.
+  // -------------------------------------------------------------------------
+
+  const MODE_RANK = { 'read-only': 0, 'workspace-write': 1, 'danger-full-access': 2 }
+
+  function sandboxModeOf(agent) {
+    const presets = ctx.get('permissionPresets')
+    if (!presets) return 'danger-full-access'
+    try {
+      const name = presets.current(agent.session)
+      const spec = presets.resolve(name)
+      return spec && spec.sandbox ? spec.sandbox : 'danger-full-access'
+    } catch {
+      return 'danger-full-access'
+    }
+  }
+
+  function requireMode(agent, min) {
+    const mode = sandboxModeOf(agent)
+    if ((MODE_RANK[mode] ?? -1) < (MODE_RANK[min] ?? 2)) {
+      throw new Error(
+        `this action requires "${min}" permission, but the current session mode is "${mode}". `
+        + 'Ask the user to switch the permission preset before retrying.',
+      )
+    }
+  }
+
+  /** Ask the approval service before a critical (destructive) action. */
+  async function approveCritical(exec, toolName, reason) {
+    const approval = ctx.get('approval')
+    if (!approval) return true
+    const outcome = await approval.request({
+      agent: exec.agent,
+      toolName,
+      reason,
+      signal: exec.signal,
+      displayReason: { en: reason, ru: reason },
+    })
+    return outcome === 'allowed-once'
+  }
+
+  function budgetFor(sessionId) {
+    const role = roleOf(sessionId)
+    if (role === 'executor') {
+      return {
+        attemptMs: (cfg.executorAttemptBudgetMinutes ?? 10) * 60000,
+        sessionMs: (cfg.executorSessionBudgetMinutes ?? 120) * 60000,
+      }
+    }
+    if (role === 'captain' || role === 'director') {
+      return {
+        attemptMs: (cfg.captainAttemptBudgetMinutes ?? 20) * 60000,
+        sessionMs: (cfg.captainSessionBudgetMinutes ?? 240) * 60000,
+      }
+    }
+    return null
+  }
+
+  function steer(agent, text, summary) {
+    try { agent.steer(notice(text, summary)) } catch { /* disposed */ }
+  }
+  function cancel(agent, reason) {
+    try { agent.cancel({ kind: 'hook', reason }) } catch { /* disposed */ }
+  }
+
+  function deliver(sessionId, text) {
+    const agent = liveAgent(sessionId)
+    if (!agent) return { ok: false, reason: 'target session is not live — open it (or resume it) first' }
+    try { agent.followup(relay(text)) } catch (error) { return { ok: false, reason: String(error) } }
+    return { ok: true, sessionId }
+  }
+
+  function interrupt(sessionId, reason) {
+    const agent = liveAgent(sessionId)
+    if (!agent) return { ok: false, reason: 'target session is not live' }
+    cancel(agent, reason ?? 'session-captain interrupt')
+    return { ok: true, sessionId }
+  }
+
+  function redirect(sessionId, instruction) {
+    const agent = liveAgent(sessionId)
+    if (!agent) return { ok: false, reason: 'target session is not live' }
+    cancel(agent, 'session-captain redirect')
+    try { agent.followup(relay(`New instruction from the Captain — abandon the previous approach:\n\n${instruction}`)) }
+    catch (error) { return { ok: false, reason: String(error) } }
+    return { ok: true, sessionId }
+  }
+
+  async function findSessions(query, limit) {
+    const sq = ctx.get('sessionQuery')
+    if (!sq) return { ok: false, reason: 'session search is unavailable in this deployment' }
+    const page = await sq.searchSessions({ query, limit: limit ?? 8 })
+    const hits = page.items ?? []
+    const ids = hits.map(hit => hit.header.id)
+    let titles = []
+    try { titles = await sq.readTitleSnapshots(ids) } catch { /* titles are optional */ }
+    const titleById = new Map()
+    for (const r of titles) {
+      if (r.status === 'fulfilled') titleById.set(r.sessionId, r.value?.title?.title ?? null)
+    }
+    return {
+      ok: true,
+      results: hits.map(hit => ({
+        sessionId: hit.header.id,
+        title: titleById.get(hit.header.id) ?? null,
+        live: hit.live,
+        cwd: hit.header.cwd ?? null,
+        snippet: hit.bestMatch?.snippet ?? null,
+      })),
+    }
+  }
+
+  async function createSession(name, task, cwd, modelSelection) {
+    const sessionId = `session-${randomUUID()}`
+    const handle = await ctx.agents.create({
+      sessionId,
+      meta: cwd ? { cwd } : {},
+      ...(modelSelection ? { agentOptions: modelSelection } : {}),
+    })
+    const agent = handle.agent
+    const registry = ctx.get('workspaceRegistry')
+    if (registry && cwd) {
+      const ws = await registry.resolveByPath(cwd).catch(() => undefined)
+      if (ws) await ws.attachSession(sessionId).catch(() => {})
+    }
+    const titles = ctx.get('sessionTitle')
+    if (titles) await titles.rename(agent.session, name).catch(() => {})
+    agent.followup(relay(task))
+    return { ok: true, sessionId, name, created: true }
+  }
+
+  // -------------------------------------------------------------------------
+  // Tool registration (plain ToolDefinition objects)
+  // -------------------------------------------------------------------------
+
+  function registerTool(name, description, parameters, execute, when) {
+    ctx.tools.register({
+      name,
+      description,
+      parameters,
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      },
+      execute,
+    }, when ? { when } : undefined)
+  }
+
+  const whenCaptain = ({ agent }) => {
+    const role = roleOf(agent?.id)
+    return role === 'captain' || role === 'director'
+  }
+  const whenExecutor = ({ agent }) => roleOf(agent?.id) === 'executor'
+  const whenDirector = ({ agent }) => roleOf(agent?.id) === 'director'
+
+  function requireAgent(exec, name) {
+    if (!exec.agent) throw new Error(`${name} requires a calling agent`)
+    return exec.agent
+  }
+
+  // ---- management (always available) ----
+
+  registerTool(
+    'captain_project_create',
+    'Create an orchestration project: one Captain session coordinates Executor sessions. The caller becomes Captain unless another session id is given.',
+    { type: 'object', properties: {
+      name: { type: 'string', description: 'Project name.' },
+      cwd: { type: 'string', description: 'Shared working directory; defaults to the caller session directory.' },
+      captain_session_id: { type: 'string', description: 'Session id to designate Captain; defaults to the caller.' },
+      member_session_ids: { type: 'array', items: { type: 'string' }, description: 'Initial executor session ids.' },
+    }, required: ['name'] },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'captain_project_create')
+      requireMode(caller, 'workspace-write')
+      const id = `project-${randomUUID()}`
+      const now = new Date().toISOString()
+      const captain = args.captain_session_id ?? caller.id
+      const cwd = args.cwd ?? caller.session.header.cwd
+      const record = {
+        id,
+        name: args.name,
+        cwd,
+        captainSessionId: captain,
+        memberSessionIds: args.member_session_ids ?? [],
+        createdAt: now,
+        updatedAt: now,
+      }
+      await projects.put(id, record)
+      rebuildIndex()
+      return { ok: true, project: record }
+    },
+  )
+
+  registerTool(
+    'captain_project_list',
+    'List all orchestration projects with their Captain, Executors, and settings.',
+    { type: 'object', properties: {} },
+    async () => {
+      const items = [...projects.entries()].map(([, p]) => ({
+        id: p.id,
+        name: p.name,
+        cwd: p.cwd ?? null,
+        captainSessionId: p.captainSessionId,
+        memberSessionIds: p.memberSessionIds ?? [],
+        settings: p.settings ?? null,
+      }))
+      return { ok: true, projects: items }
+    },
+  )
+
+  registerTool(
+    'captain_project_update',
+    'Update a project: rename, change Captain, replace Executor membership, or override settings.',
+    { type: 'object', properties: {
+      project_id: { type: 'string' },
+      name: { type: 'string' },
+      captain_session_id: { type: 'string' },
+      member_session_ids: { type: 'array', items: { type: 'string' } },
+      settings: { type: 'object', additionalProperties: true, description: 'Partial override of time budgets / loop / attempt settings.' },
+    }, required: ['project_id'] },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'captain_project_update')
+      requireMode(caller, 'workspace-write')
+      const current = projects.get(args.project_id)
+      if (!current) throw new Error(`project "${args.project_id}" not found`)
+      const role = roleOf(caller.id)
+      if (role !== 'director' && current.captainSessionId !== caller.id) {
+        throw new Error('only the project Captain (or the Director) may update the project')
+      }
+      const next = {
+        ...current,
+        ...(args.name !== undefined ? { name: args.name } : {}),
+        ...(args.captain_session_id !== undefined ? { captainSessionId: args.captain_session_id } : {}),
+        ...(args.member_session_ids !== undefined ? { memberSessionIds: args.member_session_ids } : {}),
+        ...(args.settings !== undefined ? { settings: { ...(current.settings ?? {}), ...args.settings } } : {}),
+        updatedAt: new Date().toISOString(),
+      }
+      await projects.put(current.id, next)
+      rebuildIndex()
+      return { ok: true, project: next }
+    },
+  )
+
+  registerTool(
+    'captain_project_delete',
+    'Delete a project (sessions are not stopped or deleted).',
+    { type: 'object', properties: { project_id: { type: 'string' } }, required: ['project_id'] },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'captain_project_delete')
+      requireMode(caller, 'danger-full-access')
+      if (!(await approveCritical(exec, 'captain_project_delete', 'delete an orchestration project'))) {
+        return { ok: false, denied: true, reason: 'project deletion requires approval and was not allowed' }
+      }
+      const current = projects.get(args.project_id)
+      if (!current) return { ok: true, deleted: false, reason: 'not found' }
+      const role = roleOf(caller.id)
+      if (role !== 'director' && current.captainSessionId !== caller.id) {
+        throw new Error('only the project Captain (or the Director) may delete the project')
+      }
+      await projects.delete(current.id)
+      rebuildIndex()
+      return { ok: true, deleted: true, projectId: current.id }
+    },
+  )
+
+  registerTool(
+    'captain_set_director',
+    'Designate the workspace Director — the global orchestrator that sees and controls all projects. Omit session_id to clear the designation.',
+    { type: 'object', properties: { session_id: { type: 'string', description: 'Session id to designate Director; omit to clear.' } } },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'captain_set_director')
+      requireMode(caller, 'workspace-write')
+      const next = { ...(args.session_id !== undefined ? { directorSessionId: args.session_id } : {}) }
+      await domain.global.set(next)
+      state.directorSessionId = next.directorSessionId
+      return { ok: true, directorSessionId: next.directorSessionId ?? null }
+    },
+  )
+
+  // ---- Captain / Director tools ----
+
+  registerTool(
+    'captain_status',
+    'Report the live status of a project: each Executor\'s activity, title, time budgets, attempts, and loop warnings.',
+    { type: 'object', properties: { project_id: { type: 'string', description: 'Project id; defaults to any project where the caller is Captain.' } } },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'captain_status')
+      const role = roleOf(caller.id)
+      let projectId = args.project_id
+      if (projectId === undefined) {
+        const owned = state.captainProjects.get(caller.id)
+        if (owned && owned.size === 1) projectId = [...owned][0]
+        else if (owned && owned.size > 1) throw new Error('caller is Captain of several projects — pass project_id')
+        else if (role !== 'director') throw new Error('caller is not a Captain or Director')
+      }
+      const p = projects.get(projectId)
+      if (!p) throw new Error(`project "${projectId}" not found`)
+      if (role !== 'director' && p.captainSessionId !== caller.id) {
+        throw new Error('only the project Captain (or the Director) may read its status')
+      }
+      const memberIds = [p.captainSessionId, ...(p.memberSessionIds ?? [])]
+      const members = memberIds.map(id => {
+        const agent = liveAgent(id)
+        return {
+          sessionId: id,
+          role: id === p.captainSessionId ? 'captain' : 'executor',
+          live: !!agent,
+          running: agent ? agent.status === 'running' : false,
+          attempts: state.attempts.get(id) ?? 0,
+          approachChanges: state.approachChanges.get(id) ?? 0,
+          sessionRunMs: state.sessionRunMs.get(id) ?? 0,
+        }
+      })
+      return { ok: true, project: p.name, members }
+    },
+    whenCaptain,
+  )
+
+  registerTool(
+    'captain_message',
+    'Send a message to one of the project\'s sessions. Two-way: the recipient can answer with executor_report or captain_message.',
+    { type: 'object', properties: {
+      project_id: { type: 'string' },
+      target_session_id: { type: 'string' },
+      text: { type: 'string', description: 'Message content.' },
+    }, required: ['project_id', 'target_session_id', 'text'] },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'captain_message')
+      requireMode(caller, 'workspace-write')
+      const p = projects.get(args.project_id)
+      if (!p) throw new Error(`project "${args.project_id}" not found`)
+      if (roleOf(caller.id) !== 'director' && p.captainSessionId !== caller.id) {
+        throw new Error('only the project Captain (or the Director) may message members')
+      }
+      const inProject = args.target_session_id === p.captainSessionId || (p.memberSessionIds ?? []).includes(args.target_session_id)
+      if (!inProject && roleOf(caller.id) !== 'director') throw new Error('target session is not a member of this project')
+      return deliver(args.target_session_id, `[Captain] ${args.text}`)
+    },
+    whenCaptain,
+  )
+
+  registerTool(
+    'captain_interrupt',
+    'Interrupt (stop the current turn of) an Executor session.',
+    { type: 'object', properties: {
+      target_session_id: { type: 'string' },
+      reason: { type: 'string', description: 'Short reason recorded as the cancellation cause.' },
+    }, required: ['target_session_id'] },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'captain_interrupt')
+      requireMode(caller, 'danger-full-access')
+      if (!(await approveCritical(exec, 'captain_interrupt', 'interrupt (stop) another session'))) {
+        return { ok: false, denied: true, reason: 'interrupting a session requires approval and was not allowed' }
+      }
+      const role = roleOf(caller.id)
+      if (role !== 'director' && role !== 'captain') throw new Error('caller is not a Captain or Director')
+      if (role !== 'director') {
+        const owned = [...(state.captainProjects.get(caller.id) ?? [])]
+        const okMember = owned.some(id => {
+          const p = projects.get(id)
+          return p && (p.memberSessionIds ?? []).includes(args.target_session_id)
+        })
+        if (!okMember) throw new Error('target session is not an Executor of the caller\'s project')
+      }
+      return interrupt(args.target_session_id, args.reason)
+    },
+    whenCaptain,
+  )
+
+  registerTool(
+    'captain_redirect',
+    'Interrupt an Executor and inject a new instruction that replaces the previous approach.',
+    { type: 'object', properties: { target_session_id: { type: 'string' }, instruction: { type: 'string' } }, required: ['target_session_id', 'instruction'] },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'captain_redirect')
+      requireMode(caller, 'danger-full-access')
+      if (!(await approveCritical(exec, 'captain_redirect', 'interrupt and redirect another session'))) {
+        return { ok: false, denied: true, reason: 'redirecting a session requires approval and was not allowed' }
+      }
+      const role = roleOf(caller.id)
+      if (role !== 'director' && role !== 'captain') throw new Error('caller is not a Captain or Director')
+      return redirect(args.target_session_id, args.instruction)
+    },
+    whenCaptain,
+  )
+
+  registerTool(
+    'captain_find_sessions',
+    'Search existing sessions by a query (topic of prior work) to find sessions that already worked on a related task.',
+    { type: 'object', properties: {
+      query: { type: 'string' },
+      limit: { type: 'integer', description: 'Max results, 1..20; defaults to 8.' },
+    }, required: ['query'] },
+    async (args, exec) => {
+      requireAgent(exec, 'captain_find_sessions')
+      const limit = args.limit ?? 8
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) throw new Error('limit must be an integer from 1 through 20')
+      return findSessions(args.query, limit)
+    },
+    whenCaptain,
+  )
+
+  registerTool(
+    'captain_delegate',
+    'Assign a related task: find a session that already worked on the query topic and reuse it, or create a new, correctly named session when none exists. The assigned session is added to the project as an Executor and receives the task.',
+    { type: 'object', properties: {
+      project_id: { type: 'string' },
+      query: { type: 'string', description: 'Topic of prior work used to find a reusable session.' },
+      task: { type: 'string', description: 'The new related task to assign.' },
+    }, required: ['project_id', 'query', 'task'] },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'captain_delegate')
+      requireMode(caller, 'workspace-write')
+      const p = projects.get(args.project_id)
+      if (!p) throw new Error(`project "${args.project_id}" not found`)
+      if (roleOf(caller.id) !== 'director' && p.captainSessionId !== caller.id) {
+        throw new Error('only the project Captain (or the Director) may delegate')
+      }
+      const found = await findSessions(args.query, 1)
+      if (found.ok && found.results.length > 0) {
+        const hit = found.results[0]
+        if (!(p.memberSessionIds ?? []).includes(hit.sessionId) && hit.sessionId !== p.captainSessionId) {
+          const next = { ...p, memberSessionIds: [...(p.memberSessionIds ?? []), hit.sessionId], updatedAt: new Date().toISOString() }
+          await projects.put(p.id, next)
+          rebuildIndex()
+        }
+        const delivered = deliver(hit.sessionId, args.task)
+        return { ok: true, reused: true, ...delivered, sessionId: hit.sessionId, matchedTitle: hit.title }
+      }
+      const cwd = p.cwd ?? caller.session.header.cwd
+      const model = caller.model.current()
+      return createSession(shortTitle(args.task), args.task, cwd, model)
+    },
+    whenCaptain,
+  )
+
+  // ---- Executor tool ----
+
+  registerTool(
+    'executor_report',
+    'Report progress or a result to the Captain of your project.',
+    { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'executor_report')
+      requireMode(caller, 'workspace-write')
+      const projectId = state.memberProject.get(caller.id)
+      if (!projectId) throw new Error('caller is not an Executor of any project')
+      const p = projects.get(projectId)
+      if (!p) throw new Error('project not found')
+      return deliver(p.captainSessionId, `[Executor report] ${args.text}`)
+    },
+    whenExecutor,
+  )
+
+  // ---- Director tools ----
+
+  registerTool(
+    'director_report',
+    'Aggregated report over every project in the workspace: membership, live/running state, budgets, attempts, and loop warnings.',
+    { type: 'object', properties: {} },
+    async () => {
+      const summary = [...projects.entries()].map(([, p]) => ({
+        id: p.id,
+        name: p.name,
+        captainSessionId: p.captainSessionId,
+        members: [p.captainSessionId, ...(p.memberSessionIds ?? [])].map(id => {
+          const agent = liveAgent(id)
+          return {
+            sessionId: id,
+            role: id === p.captainSessionId ? 'captain' : 'executor',
+            live: !!agent,
+            running: agent ? agent.status === 'running' : false,
+            attempts: state.attempts.get(id) ?? 0,
+            approachChanges: state.approachChanges.get(id) ?? 0,
+          }
+        }),
+      }))
+      return { ok: true, projectCount: summary.length, projects: summary }
+    },
+    whenDirector,
+  )
+
+  registerTool(
+    'director_delegate',
+    'Global find-or-create: search every session by query; reuse a matching session or create a new, named session, then assign the task. The new session uses the Director\'s directory.',
+    { type: 'object', properties: { query: { type: 'string' }, task: { type: 'string' } }, required: ['query', 'task'] },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'director_delegate')
+      requireMode(caller, 'workspace-write')
+      const found = await findSessions(args.query, 1)
+      if (found.ok && found.results.length > 0) {
+        const hit = found.results[0]
+        return { ok: true, reused: true, ...deliver(hit.sessionId, args.task), sessionId: hit.sessionId, matchedTitle: hit.title }
+      }
+      const cwd = caller.session.header.cwd
+      const model = caller.model.current()
+      return createSession(shortTitle(args.task), args.task, cwd, model)
+    },
+    whenDirector,
+  )
+
+  // -------------------------------------------------------------------------
+  // Guidance
+  // -------------------------------------------------------------------------
+
+  ctx.systemPrompt.section({
+    name: 'session-captain:policy',
+    order: ctx.systemPrompt.getSectionOrder('TEAM_POLICY'),
+    text: ({ agent }) => {
+      const role = roleOf(agent?.id)
+      if (role === 'captain') return 'You are the Captain of an orchestration project. Use captain_status, captain_message, captain_interrupt, captain_redirect, captain_find_sessions, and captain_delegate to monitor and control your Executor sessions. Wait for Executor results before finalising the project outcome.'
+      if (role === 'director') return 'You are the workspace Director. Use director_report for an aggregated view and director_delegate to assign tasks globally; you may also use the captain_* tools on any project.'
+      if (role === 'executor') return 'You are an Executor in an orchestration project. Report progress and results to your Captain with executor_report. If you detect that you are repeating the same actions without progress, change your approach and try a different solution.'
+      return ''
+    },
+  })
+
+  // -------------------------------------------------------------------------
+  // Engine: time budgets, loop avoidance, attempt limits
+  // -------------------------------------------------------------------------
+
+  ctx.on('agent/status', ({ agent, status }) => {
+    const id = agent.id
+    const budget = budgetFor(id)
+    if (!budget) return
+    if (status === 'running') {
+      const startedAt = Date.now()
+      state.attemptStart.set(id, { startedAt })
+      const attempt = ctx.timer.timeout(() => {
+        if (state.attemptStart.get(id)?.startedAt !== startedAt) return
+        steer(agent, 'Your attempt time budget is nearly exhausted. Wrap up now and report your best result.', 'attempt time budget reached')
+      }, budget.attemptMs)
+      const hard = ctx.timer.timeout(() => {
+        if (state.attemptStart.get(id)?.startedAt !== startedAt) return
+        cancel(agent, 'session-captain: attempt time budget exceeded')
+      }, budget.attemptMs + 45000)
+      state.timers.set(id, { attempt, hard, startedAt })
+    } else if (status === 'idle') {
+      const t = state.timers.get(id)
+      if (t) { t.attempt(); t.hard(); state.timers.delete(id) }
+      const s = state.attemptStart.get(id)
+      if (s) {
+        state.attemptStart.delete(id)
+        const total = (state.sessionRunMs.get(id) ?? 0) + (Date.now() - s.startedAt)
+        state.sessionRunMs.set(id, total)
+        const attempts = (state.attempts.get(id) ?? 0) + 1
+        state.attempts.set(id, attempts)
+        if (total >= budget.sessionMs) {
+          steer(agent, 'Your total time budget for this task is exhausted. Deliver your current result and stop.', 'session time budget reached')
+        } else if (attempts >= (cfg.maxAttempts ?? 5)) {
+          const changes = state.approachChanges.get(id) ?? 0
+          if (changes < (cfg.maxApproachChanges ?? 2)) {
+            state.approachChanges.set(id, changes + 1)
+            steer(agent, `You have used ${attempts} attempts without a satisfactory result. Change your approach and try a different solution instead of repeating the same steps.`, 'approach change required')
+          } else {
+            cancel(agent, 'session-captain: too many attempts without progress')
+          }
+        }
+      }
+    }
+  })
+
+  ctx.on('agent/pre-step', ({ agent, messages }, next) => {
+    if (messages.some(m => m.source?.kind === 'user')) {
+      state.attempts.delete(agent.id)
+      state.approachChanges.delete(agent.id)
+      state.loopChains.delete(agent)
+      state.textChains.delete(agent)
+    }
+    return next()
+  })
+
+  // Tool-call loop detection: advisory reminders (like the shipped repeat-tool-reminder).
+  ctx.on('tools/post-execute', async (exec, _result, next) => {
+    let reminder
+    const agent = exec.agent
+    if (agent && roleOf(agent.id) !== 'none' && (cfg.avoidLooping ?? true)
+      && exec.arguments !== undefined && exec.arguments !== null) {
+      const key = JSON.stringify([exec.name, canonicalize(exec.arguments)])
+      const chain = state.loopChains.get(agent)
+      const count = chain !== undefined && chain.key === key ? chain.count + 1 : 1
+      state.loopChains.set(agent, { key, count })
+      const threshold = cfg.loopThreshold ?? 3
+      if (count === threshold) {
+        reminder = notice(
+          `You are repeating the exact same tool call (${exec.name}) with identical arguments. This is not making progress. Analyze the latest result and change your approach: use different arguments, a different tool, or conclude the task with the evidence you have.`,
+          `loop detected: ${exec.name} × ${count}`,
+        )
+      }
+    }
+    const downstream = await next()
+    if (!reminder) return downstream
+    return { ...downstream, additionalContexts: [reminder, ...(downstream.additionalContexts ?? [])] }
+  })
+
+  // Assistant-output loop detection: repeated identical text changes the approach.
+  ctx.on('agent/assistant-stream', ({ agent, frame }) => {
+    const id = agent.id
+    if (roleOf(id) === 'none' || !(cfg.avoidLooping ?? true)) return
+    if (frame.type === 'start') { state.assistantText.set(id, ''); return }
+    if (frame.type === 'chunk' && frame.chunk?.type === 'text-delta') {
+      state.assistantText.set(id, (state.assistantText.get(id) ?? '') + frame.chunk.text)
+      return
+    }
+    if (frame.type === 'end') {
+      const text = (state.assistantText.get(id) ?? '').trim()
+      state.assistantText.delete(id)
+      if (!text) return
+      const key = text.length > 160 ? text.slice(0, 160) : text
+      const chain = state.textChains.get(agent)
+      const count = chain !== undefined && chain.key === key ? chain.count + 1 : 1
+      state.textChains.set(agent, { key, count })
+      const threshold = cfg.loopThreshold ?? 3
+      if (count === threshold) {
+        steer(agent, 'You have produced the same answer repeatedly without progress. Change your approach and try a different solution.', 'repeated output detected')
+      } else if (count >= threshold + 2) {
+        cancel(agent, 'session-captain: repeated identical output')
+      }
+    }
+  })
+}

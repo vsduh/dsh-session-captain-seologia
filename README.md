@@ -1,0 +1,81 @@
+# dsh-session-captain-seologia
+
+A [DeepSeek Harness](https://github.com/deepseek-ai/DeepSeek-Harness) plugin that orchestrates sessions as a project.
+
+Author: **Viacheslav D**
+
+Website: [www.SEOlogia.pro](https://www.SEOlogia.pro)
+
+Within a project, one session is the **Captain** and the rest are **Executors**. The Captain sees and controls the Executors' progress through two-way messaging, interruption, and redirection. A workspace **Director** orchestrates every project with aggregated reports. The plugin enforces **time budgets**, **loop avoidance**, and **attempt limits**, and can **find sessions that already worked on a topic** to reuse them — or **create new, correctly named sessions** when none exist.
+
+## Install
+
+**Local directory (easiest):** open **Plugins → Add plugin → local directory** in the Web GUI and select the `dsh-session-captain` folder (the one containing `package.json`).
+
+**Published package:** after `npm publish`, install it by name from the Plugins page or the Discover tab.
+
+## Publish
+
+The package is a plain npm package with no build step. To publish it to a registry so others can install it:
+
+```
+cd dsh-session-captain-seologia
+npm publish
+```
+
+The package name is `dsh-session-captain-seologia` (lowercase, as npm requires); author **Viacheslav D**.
+
+## Configuration
+
+Profile-level defaults (editable in `cordis.patch.yml`):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `captainAttemptBudgetMinutes` | 20 | Captain wall-clock minutes per attempt (turn) |
+| `executorAttemptBudgetMinutes` | 10 | Executor wall-clock minutes per attempt |
+| `captainSessionBudgetMinutes` | 240 | Captain total minutes across attempts |
+| `executorSessionBudgetMinutes` | 120 | Executor total minutes across attempts |
+| `avoidLooping` | true | Enable loop detection |
+| `loopThreshold` | 3 | Consecutive identical tool calls / answers that declare a loop |
+| `maxApproachChanges` | 2 | "Change approach" interventions before a hard interrupt |
+| `maxAttempts` | 5 | Attempts before a session must change approach |
+
+Per-project overrides are set through `captain_project_update` `settings`.
+
+## Tools
+
+- Management: `captain_project_create`, `captain_project_list`, `captain_project_update`, `captain_project_delete`, `captain_set_director`
+- Captain/Director: `captain_status`, `captain_message`, `captain_interrupt`, `captain_redirect`, `captain_find_sessions`, `captain_delegate`
+- Executor: `executor_report`
+- Director: `director_report`, `director_delegate`
+
+## How it works
+
+- Project state and the Director designation are stored in a durable Cordis **storage domain** (`sessioncaptain`).
+- Control runs over live agents (`ctx.agents`): messaging via `agent.followup`, interruption via `agent.cancel`, and monitoring via `agent/status`.
+- Session reuse uses the host `sessionQuery` service (`searchSessions` + `readTitleSnapshots`); new sessions are created with `ctx.agents.create` and attached to the project's workspace.
+
+## Permissions & safety
+
+Every action is gated by the session's permission preset, mirroring the harness's own sandbox modes:
+
+| Required mode | Actions |
+| --- | --- |
+| `read-only` | `captain_project_list`, `captain_status`, `captain_find_sessions`, `director_report` |
+| `workspace-write` | project management, `captain_set_director`, `captain_message`, `executor_report`, `captain_delegate`, `director_delegate` |
+| `danger-full-access` | `captain_interrupt`, `captain_redirect`, `captain_project_delete` |
+
+Critical (destructive) actions — interrupting, redirecting, or deleting a project — additionally ask for approval through the harness approval service before they run.
+
+## Limitations
+
+- A Captain can only control **live** sessions; archived sessions must be opened/resumed first.
+- The Settings page is informational; interactive control happens through the agent tools in chat.
+
+## Disclaimer
+
+The plugin is provided as is. The author assumes no obligations for the consequences the user may incur as a result of any scenarios of its use.
+
+## License
+
+MIT

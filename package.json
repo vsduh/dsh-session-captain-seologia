@@ -1,0 +1,60 @@
+{
+  "name": "dsh-session-captain-seologia",
+  "version": "0.1.0",
+  "description": "Project orchestration for DeepSeek Harness: a captain session coordinates executor sessions, with a workspace-level Director, time budgets, loop avoidance, and find-or-create session reuse.",
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "plugin",
+    "orchestration",
+    "session",
+    "captain",
+    "executor",
+    "multi-agent",
+    "coordination",
+    "subagent",
+    "team",
+    "director",
+    "project",
+    "workflow",
+    "automation",
+    "time-budget",
+    "loop-detection",
+    "delegation",
+    "session-reuse"
+  ],
+  "author": "Viacheslav D",
+  "homepage": "https://www.SEOlogia.pro",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  }
+}

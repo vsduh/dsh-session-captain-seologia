@@ -1,0 +1,24 @@
+# dependencies
+node_modules/
+
+# environment & secrets — NEVER commit
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+*.p12
+*.pfx
+
+# logs
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# temp / backup
+*.tmp
+*.bak
