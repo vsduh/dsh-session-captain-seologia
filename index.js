@@ -928,6 +928,20 @@ export async function apply(ctx, config) {
 
     ctx.effect(() => webServer.register({
       kind: 'exact',
+      path: '/session-captain/state',
+      handler: (req, res) => {
+        if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
+        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, reason: 'method not allowed' }); return }
+        sendJson(res, 200, {
+          ok: true,
+          director: state.directorSessionId ?? null,
+          projects: [...projects.entries()].map(([id, p]) => ({ id, name: p.name, captainSessionId: p.captainSessionId, memberSessionIds: p.memberSessionIds ?? [] })),
+        })
+      },
+    }))
+
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
       path: '/session-captain/captain',
       handler: async (req, res) => {
         if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }

@@ -70,6 +70,7 @@ window.__ModuleLoader__.load({
         sharePrompt: 'Установи плагин DeepSeek Harness «Session captain» (dsh-session-captain-seologia). Репозиторий: https://github.com/vsduh/dsh-session-captain-seologia. Шаги: 1) git clone https://github.com/vsduh/dsh-session-captain-seologia.git; 2) в DeepSeek Harness открой Plugins → Add plugin → local directory и выбери папку; 3) перезапусти Harness, если плагин не активировался. Автор: Viacheslav D · www.SEOlogia.pro',
         copy: 'Копировать',
         copied: 'Скопировано',
+        notInProject: 'Не в проекте',
         unavailableLabel: 'Настройки управляются инструментом captain_config. ',
         savedLabel: 'Сохранено. Плагин перезагрузится, чтобы применить настройки.',
         howLead: 'Всё делается через обычный чат — вы пишете агенту, что нужно, а техническую часть он делает сам.',
@@ -109,6 +110,7 @@ window.__ModuleLoader__.load({
         sharePrompt: 'Install the DeepSeek Harness plugin "Session captain" (dsh-session-captain-seologia). Repository: https://github.com/vsduh/dsh-session-captain-seologia. Steps: 1) git clone https://github.com/vsduh/dsh-session-captain-seologia.git; 2) in DeepSeek Harness open Plugins → Add plugin → local directory and select the folder; 3) restart Harness if the plugin did not activate. Author: Viacheslav D · www.SEOlogia.pro',
         copy: 'Copy',
         copied: 'Copied',
+        notInProject: 'Not in a project',
         unavailableLabel: 'Settings are managed by the captain_config tool. ',
         savedLabel: 'Saved. The plugin reloads to apply the new settings.',
         howLead: 'Everything happens in the normal chat — you tell the agent what you need, and it handles the technical part.',
@@ -167,6 +169,7 @@ window.__ModuleLoader__.load({
         shareHint: 'このプロンプトをコピーして別のハーネスに送信すると、プラグインをインストールできます。',
         sharePrompt: 'DeepSeek Harness プラグイン「Session captain」(dsh-session-captain-seologia) をインストールしてください。リポジトリ: https://github.com/vsduh/dsh-session-captain-seologia。手順: 1) git clone https://github.com/vsduh/dsh-session-captain-seologia.git、2) DeepSeek Harness で Plugins → Add plugin → local directory を開きフォルダを選択、3) 有効化されない場合は Harness を再起動。作者: Viacheslav D · www.SEOlogia.pro',
         copy: 'コピー', copied: 'コピーしました',
+        notInProject: 'プロジェクト外',
       },
     };
     const MERGED = {};
@@ -214,6 +217,33 @@ window.__ModuleLoader__.load({
         const en = MERGED.en || {};
         return en[key] !== undefined ? en[key] : key;
       };
+    }
+    const ROLE_ICONS = {
+      admiral: 'M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z',
+      executor: 'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
+      none: 'M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z',
+    };
+    function RoleIcon(props) {
+      const role = props.role;
+      const d = role === 'captain' ? (ICON_PATHS[props.theme] || ICON_PATHS.maritime) : (ROLE_ICONS[role] || ROLE_ICONS.none);
+      const color = role === 'admiral' || role === 'captain' ? 'var(--dsw-alias-brand-primary)' : role === 'executor' ? 'var(--dsw-alias-label-secondary)' : 'var(--dsw-alias-label-tertiary)';
+      return h('svg', { viewBox: '0 0 24 24', width: 18, height: 18, fill: 'currentColor', 'aria-hidden': 'true', style: { display: 'block', color } }, h('path', { d }));
+    }
+    function useRole(sessionId) {
+      const [role, setRole] = React.useState('none');
+      React.useEffect(() => {
+        let alive = true;
+        fetch('/session-captain/state').then(r => r.json()).then(d => {
+          if (!alive || !d || !d.ok) return;
+          let next = 'none';
+          if (d.director && d.director === sessionId) next = 'admiral';
+          else if ((d.projects || []).some(p => p.captainSessionId === sessionId)) next = 'captain';
+          else if ((d.projects || []).some(p => (p.memberSessionIds || []).includes(sessionId))) next = 'executor';
+          setRole(next);
+        }).catch(() => {});
+        return () => { alive = false; };
+      }, [sessionId]);
+      return role;
     }
     function toolRow(name) { return h('li', { key: name, className: 'sc-code' }, name); }
     const LANGUAGE_NAMES = { auto: 'Auto', en: 'English', ru: 'Русский', fr: 'Français', de: 'Deutsch', es: 'Español', pt: 'Português', it: 'Italiano', zh: '中文', ja: '日本語', ko: '한국어', hi: 'हिन्दी', ar: 'العربية', bn: 'বাংলা', ur: 'اردو', tr: 'Türkçe', vi: 'Tiếng Việt', fa: 'فارسی', id: 'Indonesia', ms: 'Melayu', th: 'ไทย', sw: 'Kiswahili', nl: 'Nederlands', pl: 'Polski', uk: 'Українська', cs: 'Čeština', sk: 'Slovenčina', hu: 'Magyar', ro: 'Română', bg: 'Български', el: 'Ελληνικά', he: 'עברית', sv: 'Svenska', nb: 'Norsk', da: 'Dansk', fi: 'Suomi' };
@@ -326,6 +356,9 @@ window.__ModuleLoader__.load({
       const s = usePluginSettings();
       const t = pickT(props.t, s.language);
       const theme = s.theme;
+      const role = useRole(props.sessionId);
+      const L = roleLabels(t, theme);
+      const roleName = role === 'admiral' ? L.top : role === 'captain' ? L.mid : role === 'executor' ? L.bottom : tr(t, 'notInProject', 'Not in a project');
       const [open, setOpen] = React.useState(false);
       const dialog = open
         ? h('div', { className: 'sc-overlay', onClick: () => setOpen(false) },
@@ -341,10 +374,10 @@ window.__ModuleLoader__.load({
         h('button', {
           type: 'button',
           className: 'sc-btn-icon',
-          title: t('title'),
-          'aria-label': t('title'),
+          title: roleName,
+          'aria-label': roleName,
           onClick: () => setOpen(v => !v),
-        }, h(ThemeIcon, { theme, size: 18 })),
+        }, h(RoleIcon, { role, theme })),
         mounted);
     }
     const SHARE_PATH = 'M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92 1.61 0 2.92-1.31 2.92-2.92s-1.31-2.92-2.92-2.92z';
@@ -440,16 +473,16 @@ window.__ModuleLoader__.load({
           order: 60,
           label: () => t('title'),
         }, (props) => h(Section, { t, ...props }))), 'session-captain: settings page');
-        ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
-          name: 'conversation.session.header.actions',
+        ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
+          name: 'conversation.session.header.utilities',
           id: 'session-captain',
-          order: 10,
+          order: 1000,
           label: () => t('title'),
         }, (props) => h(HeaderButton, { t, ...props }))), 'session-captain: header entry');
-        ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
-          name: 'conversation.session.header.actions',
+        ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
+          name: 'conversation.session.header.utilities',
           id: 'session-captain-share',
-          order: 11,
+          order: 990,
           label: () => tr(t, 'shareTitle', 'Share'),
         }, (props) => h(ShareButton, { t, ...props }))), 'session-captain: header share');
         ctx.effect(() => ctx.slots.inject('settings.action', () => ctx.slots.register({
