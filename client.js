@@ -71,6 +71,7 @@ window.__ModuleLoader__.load({
         copy: 'Копировать',
         copied: 'Скопировано',
         notInProject: 'Не в проекте',
+        cfg_familyChild: 'Ребёнок', childRandom: 'Случайно', childBoy: 'Мальчик', childGirl: 'Девочка',
         unavailableLabel: 'Настройки управляются инструментом captain_config. ',
         savedLabel: 'Сохранено. Плагин перезагрузится, чтобы применить настройки.',
         howLead: 'Всё делается через обычный чат — вы пишете агенту, что нужно, а техническую часть он делает сам.',
@@ -113,6 +114,7 @@ window.__ModuleLoader__.load({
         copy: 'Copy',
         copied: 'Copied',
         notInProject: 'Not in a project',
+        cfg_familyChild: 'Child', childRandom: 'Random', childBoy: 'Boy', childGirl: 'Girl',
         unavailableLabel: 'Settings are managed by the captain_config tool. ',
         savedLabel: 'Saved. The plugin reloads to apply the new settings.',
         howLead: 'Everything happens in the normal chat — you tell the agent what you need, and it handles the technical part.',
@@ -176,6 +178,7 @@ window.__ModuleLoader__.load({
         sharePrompt: 'DeepSeek Harness プラグイン「Session captain」(dsh-session-captain-seologia) をインストールしてください。リポジトリ: https://github.com/vsduh/dsh-session-captain-seologia。手順: 1) git clone https://github.com/vsduh/dsh-session-captain-seologia.git、2) DeepSeek Harness で Plugins → Add plugin → local directory を開きフォルダを選択、3) 有効化されない場合は Harness を再起動。作者: Viacheslav D · www.SEOlogia.pro',
         copy: 'コピー', copied: 'コピーしました',
         notInProject: 'プロジェクト外',
+        cfg_familyChild: '子供', childRandom: 'ランダム', childBoy: '男の子', childGirl: '女の子',
       },
     };
     const MERGED = {};
@@ -204,14 +207,14 @@ window.__ModuleLoader__.load({
     }
     const CHANGED_EVENT = 'session-captain:changed';
     function usePluginSettings() {
-      const [s, setS] = React.useState({ language: 'auto', theme: 'maritime' });
+      const [s, setS] = React.useState({ language: 'auto', theme: 'maritime', familyChild: 'random' });
       React.useEffect(() => {
         let alive = true;
         function load(attempt) {
           fetch('/session-captain/config').then(r => r.json()).then(d => {
             if (!alive) return;
             if (d && d.ok && d.settings) {
-              setS({ language: d.settings.language || 'auto', theme: d.settings.hierarchyTheme || 'maritime' });
+              setS({ language: d.settings.language || 'auto', theme: d.settings.hierarchyTheme || 'maritime', familyChild: d.settings.familyChild || 'random' });
             } else if (attempt < 3) {
               setTimeout(() => { if (alive) load(attempt + 1); }, 500);
             }
@@ -248,19 +251,30 @@ window.__ModuleLoader__.load({
       local_police: 'M12 1L3 5v6c0 5.55 3.84 10.73 9 12 5.16-1.27 9-6.45 9-12V5l-9-4zm0 4.5c1.38 0 2.5 1.12 2.5 2.5S13.38 10.5 12 10.5 9.5 9.38 9.5 8 10.62 5.5 12 5.5zm0 12.5c-1.67 0-3.14-.85-4-2.15.02-1.32 2.67-2.35 4-2.35 1.33 0 3.98 1.03 4 2.35-.86 1.3-2.33 2.15-4 2.15z',
       badge: 'M20 7h-5V4c0-1.1-.9-2-2-2h-2c-1.1 0-2 .9-2 2v3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zm-9-3h2v5h-2V4zm9 11h-4v4h-2v-4H9v-2h4v-4h2v4h4v2z',
     };
+    const SYMBOL_ICONS = {
+      man: { d: 'M400-80v-280h-80v-240q0-33 23.5-56.5T400-680h160q33 0 56.5 23.5T640-600v240h-80v280H400Zm80-640q-33 0-56.5-23.5T400-800q0-33 23.5-56.5T480-880q33 0 56.5 23.5T560-800q0 33-23.5 56.5T480-720Z', vb: '0 -960 960 960' },
+      woman: { d: 'M400-80v-240H280l122-308q10-24 31-38t47-14q26 0 47 14t31 38l122 308H560v240H400Zm80-640q-33 0-56.5-23.5T400-800q0-33 23.5-56.5T480-880q33 0 56.5 23.5T560-800q0 33-23.5 56.5T480-720Z', vb: '0 -960 960 960' },
+      boy: { d: 'M480-660q-29 0-49.5-20.5T410-730q0-29 20.5-49.5T480-800q29 0 49.5 20.5T550-730q0 29-20.5 49.5T480-660Zm-80 500v-200h-40v-180q0-33 23.5-56.5T440-620h80q33 0 56.5 23.5T600-540v180h-40v200H400Z', vb: '0 -960 960 960' },
+      girl: { d: 'M480-660q-29 0-49.5-20.5T410-730q0-29 20.5-49.5T480-800q29 0 49.5 20.5T550-730q0 29-20.5 49.5T480-660Zm-80 500v-160h-80l95-255q8-20 25.5-32.5T480-620q22 0 39.5 12.5T545-575l95 255h-80v160H400Z', vb: '0 -960 960 960' },
+    };
     const THEME_ROLE_ICONS = {
       maritime: { admiral: 'star', captain: 'anchor', executor: 'sailing' },
       military: { admiral: 'star', captain: 'shield', executor: 'local_police' },
       corporate: { admiral: 'building', captain: 'briefcase', executor: 'badge' },
-      family: { admiral: 'family', captain: 'person', executor: 'face' },
+      family: { admiral: 'man', captain: 'woman', executor: 'boy' },
     };
     function RoleIcon(props) {
       const role = props.role;
       const theme = props.theme || 'maritime';
-      const key = role === 'none' ? 'link' : ((THEME_ROLE_ICONS[theme] || THEME_ROLE_ICONS.maritime)[role] || 'person');
-      const d = ICONS[key] || ICONS.person;
+      let key;
+      if (role === 'none') key = 'link';
+      else if (theme === 'family' && role === 'executor') key = (props.child === 'girl') ? 'girl' : 'boy';
+      else key = ((THEME_ROLE_ICONS[theme] || THEME_ROLE_ICONS.maritime)[role] || 'person');
+      const sym = SYMBOL_ICONS[key];
+      const d = sym ? sym.d : (ICONS[key] || ICONS.person);
+      const vb = sym ? sym.vb : '0 0 24 24';
       const color = role === 'admiral' || role === 'captain' ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)';
-      return h('svg', { viewBox: '0 0 24 24', width: 18, height: 18, fill: 'currentColor', 'aria-hidden': 'true', style: { display: 'block', color } }, h('path', { d }));
+      return h('svg', { viewBox: vb, width: 18, height: 18, fill: 'currentColor', 'aria-hidden': 'true', style: { display: 'block', color } }, h('path', { d }));
     }
     function useRole(sessionId) {
       const [role, setRole] = React.useState('none');
@@ -283,6 +297,13 @@ window.__ModuleLoader__.load({
       }, [sessionId]);
       return role;
     }
+    function childOf(sessionId, pref) {
+      if (pref === 'boy' || pref === 'girl') return pref;
+      let h = 0;
+      const s = String(sessionId || '');
+      for (let i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+      return (h % 2 === 0) ? 'girl' : 'boy';
+    }
     function toolRow(name) { return h('li', { key: name, className: 'sc-code' }, name); }
     const LANGUAGE_NAMES = { auto: 'Auto', en: 'English', ru: 'Русский', fr: 'Français', de: 'Deutsch', es: 'Español', pt: 'Português', it: 'Italiano', zh: '中文', ja: '日本語', ko: '한국어', hi: 'हिन्दी', ar: 'العربية', bn: 'বাংলা', ur: 'اردو', tr: 'Türkçe', vi: 'Tiếng Việt', fa: 'فارسی', id: 'Indonesia', ms: 'Melayu', th: 'ไทย', sw: 'Kiswahili', nl: 'Nederlands', pl: 'Polski', uk: 'Українська', cs: 'Čeština', sk: 'Slovenčina', hu: 'Magyar', ro: 'Română', bg: 'Български', el: 'Ελληνικά', he: 'עברית', sv: 'Svenska', nb: 'Norsk', da: 'Dansk', fi: 'Suomi' };
     const LANG_OPTIONS = Object.keys(LANGUAGE_NAMES).map(code => ({ value: code, fallback: LANGUAGE_NAMES[code] }));
@@ -293,6 +314,11 @@ window.__ModuleLoader__.load({
         { value: 'military', labelKey: 'themeMilitary', fallback: 'Military' },
         { value: 'corporate', labelKey: 'themeCorporate', fallback: 'Corporate' },
         { value: 'family', labelKey: 'themeFamily', fallback: 'Family' },
+      ] },
+      { key: 'familyChild', label: 'Family child', kind: 'select', options: [
+        { value: 'random', labelKey: 'childRandom', fallback: 'Random' },
+        { value: 'boy', labelKey: 'childBoy', fallback: 'Boy' },
+        { value: 'girl', labelKey: 'childGirl', fallback: 'Girl' },
       ] },
       { key: 'captainAttemptBudgetMinutes', label: 'Captain attempt minutes', kind: 'number' },
       { key: 'executorAttemptBudgetMinutes', label: 'Executor attempt minutes', kind: 'number' },
@@ -420,6 +446,7 @@ window.__ModuleLoader__.load({
       const t = pickT(props.t, s.language);
       const theme = s.theme;
       const role = useRole(props.sessionId);
+      const child = childOf(props.sessionId, s.familyChild);
       const L = roleLabels(t, theme);
       const roleName = role === 'admiral' ? L.top : role === 'captain' ? L.mid : role === 'executor' ? L.bottom : tr(t, 'notInProject', 'Not in a project');
       const [open, setOpen] = React.useState(false);
@@ -440,7 +467,7 @@ window.__ModuleLoader__.load({
           title: roleName,
           'aria-label': roleName,
           onClick: () => setOpen(v => !v),
-        }, h(RoleIcon, { role, theme })),
+        }, h(RoleIcon, { role, theme, child })),
         mounted);
     }
     const SHARE_PATH = 'M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92 1.61 0 2.92-1.31 2.92-2.92s-1.31-2.92-2.92-2.92z';
