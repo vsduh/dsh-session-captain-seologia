@@ -54,6 +54,7 @@ window.__ModuleLoader__.load({
     const EXTRA = {
       ru: {
         rolesTitle: 'Роли', settingsTitle: 'Настройки', saveLabel: 'Сохранить настройки', loadingLabel: 'Загрузка…',
+        roleDirector: 'Адмирал — командует всеми проектами и капитанами.', directorTitle: 'Адмирал',
         unavailableLabel: 'Настройки управляются инструментом captain_config. ',
         savedLabel: 'Сохранено. Плагин перезагрузится, чтобы применить настройки.',
         howLead: 'Всё делается через обычный чат — вы пишете агенту, что нужно, а техническую часть он делает сам.',
@@ -79,6 +80,7 @@ window.__ModuleLoader__.load({
       },
       en: {
         rolesTitle: 'Roles', settingsTitle: 'Settings', saveLabel: 'Save settings', loadingLabel: 'Loading…',
+        roleDirector: 'Admiral — commands all projects and captains.', directorTitle: 'Admiral',
         unavailableLabel: 'Settings are managed by the captain_config tool. ',
         savedLabel: 'Saved. The plugin reloads to apply the new settings.',
         howLead: 'Everything happens in the normal chat — you tell the agent what you need, and it handles the technical part.',

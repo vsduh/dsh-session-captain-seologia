@@ -518,7 +518,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_set_director',
-    'Designate the workspace Director — the global orchestrator that sees and controls all projects. Omit session_id to clear the designation.',
+    'Designate the workspace Admiral (Director) — the global commander over all project Captains and projects. Omit session_id to clear the designation.',
     { type: 'object', properties: { session_id: { type: 'string', description: 'Session id to designate Director; omit to clear.' } } },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_set_director')
@@ -825,7 +825,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'director_report',
-    'Aggregated report over every project in the workspace: membership, live/running state, budgets, attempts, and loop warnings.',
+    'Admiral report over every project in the workspace: membership, live/running state, budgets, attempts, and loop warnings.',
     { type: 'object', properties: {} },
     async () => {
       const allIds = []
@@ -855,7 +855,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'director_delegate',
-    'Global find-or-create: search every session by query; reuse a matching session or create a new, named session, then assign the task. The new session uses the Director\'s directory.',
+    'Admiral global find-or-create: search every session by query; reuse a matching session or create a new, named session, then assign the task. The new session uses the Admiral\'s directory.',
     { type: 'object', properties: { query: { type: 'string' }, task: { type: 'string' } }, required: ['query', 'task'] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'director_delegate')
@@ -961,7 +961,7 @@ export async function apply(ctx, config) {
     text: ({ agent }) => {
       const role = roleOf(agent?.id)
       if (role === 'captain') return 'You are the Captain of an orchestration project. Use captain_status, captain_message, captain_interrupt, captain_redirect, captain_find_sessions, and captain_delegate to monitor and control your Executor sessions. Wait for Executor results before finalising the project outcome.'
-      if (role === 'director') return 'You are the workspace Director. Use director_report for an aggregated view and director_delegate to assign tasks globally; you may also use the captain_* tools on any project.'
+      if (role === 'director') return 'You are the workspace Admiral (the global commander over all project Captains). Use director_report for an aggregated view and director_delegate to assign tasks globally; you may also use the captain_* tools on any project.'
       if (role === 'executor') return 'You are an Executor in an orchestration project. Report progress and results to your Captain with executor_report. If you detect that you are repeating the same actions without progress, change your approach and try a different solution.'
       return ''
     },
