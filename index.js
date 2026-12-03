@@ -721,6 +721,9 @@ export async function apply(ctx, config) {
       if (roleOf(caller.id) !== 'director' && p.captainSessionId !== caller.id) {
         throw new Error('only the project Captain (or the Director) may message members')
       }
+      if (p.captainSessionId === caller.id && args.target_session_id === state.directorSessionId) {
+        return deliver(args.target_session_id, `[Captain] ${args.text}`)
+      }
       if (roleOf(caller.id) === 'director') {
         const gate = await admiralMayTouchExecutor(caller, p, args.target_session_id, args.emergency)
         if (!gate.ok) throw new Error(gate.reason)
