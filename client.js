@@ -244,11 +244,14 @@ window.__ModuleLoader__.load({
       person: 'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
       face: 'M9 11.75c-.69 0-1.25.56-1.25 1.25s.56 1.25 1.25 1.25 1.25-.56 1.25-1.25-.56-1.25-1.25-1.25zm6 0c-.69 0-1.25.56-1.25 1.25s.56 1.25 1.25 1.25 1.25-.56 1.25-1.25-.56-1.25-1.25-1.25zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8 0-.29.02-.58.05-.86 2.36-1.05 4.23-2.98 5.21-5.37C11.07 8.33 14.05 10 17.42 10c.78 0 1.53-.09 2.25-.26.21.71.33 1.47.33 2.26 0 4.41-3.59 8-8 8z',
       link: 'M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z',
+      sailing: 'M11 13.5V2L3 13.5h8zm2 0H21L13 2v11.5zM2 15h20l-2 2H4l-2-2z',
+      local_police: 'M12 1L3 5v6c0 5.55 3.84 10.73 9 12 5.16-1.27 9-6.45 9-12V5l-9-4zm0 4.5c1.38 0 2.5 1.12 2.5 2.5S13.38 10.5 12 10.5 9.5 9.38 9.5 8 10.62 5.5 12 5.5zm0 12.5c-1.67 0-3.14-.85-4-2.15.02-1.32 2.67-2.35 4-2.35 1.33 0 3.98 1.03 4 2.35-.86 1.3-2.33 2.15-4 2.15z',
+      badge: 'M20 7h-5V4c0-1.1-.9-2-2-2h-2c-1.1 0-2 .9-2 2v3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V9c0-1.1-.9-2-2-2zm-9-3h2v5h-2V4zm9 11h-4v4h-2v-4H9v-2h4v-4h2v4h4v2z',
     };
     const THEME_ROLE_ICONS = {
-      maritime: { admiral: 'star', captain: 'anchor', executor: 'person' },
-      military: { admiral: 'star', captain: 'shield', executor: 'person' },
-      corporate: { admiral: 'building', captain: 'briefcase', executor: 'person' },
+      maritime: { admiral: 'star', captain: 'anchor', executor: 'sailing' },
+      military: { admiral: 'star', captain: 'shield', executor: 'local_police' },
+      corporate: { admiral: 'building', captain: 'briefcase', executor: 'badge' },
       family: { admiral: 'family', captain: 'person', executor: 'face' },
     };
     function RoleIcon(props) {
