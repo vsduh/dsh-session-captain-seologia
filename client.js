@@ -51,6 +51,35 @@ window.__ModuleLoader__.load({
 .sc-link { color:var(--dsw-alias-brand-primary); text-decoration:none; font-size:13px; }
 .sc-link:hover { text-decoration:underline; }
 `;
+    const EXTRA = {
+      ru: {
+        rolesTitle: 'Роли', settingsTitle: 'Настройки', saveLabel: 'Сохранить настройки', loadingLabel: 'Загрузка…',
+        unavailableLabel: 'Настройки управляются инструментом captain_config. ',
+        savedLabel: 'Сохранено. Плагин перезагрузится, чтобы применить настройки.',
+        cfg_captainAttemptBudgetMinutes: 'Минут на попытку (капитан)',
+        cfg_executorAttemptBudgetMinutes: 'Минут на попытку (исполнитель)',
+        cfg_captainSessionBudgetMinutes: 'Минут на сессию (капитан)',
+        cfg_executorSessionBudgetMinutes: 'Минут на сессию (исполнитель)',
+        cfg_avoidLooping: 'Избегать зацикливания',
+        cfg_loopThreshold: 'Порог зацикливания',
+        cfg_maxApproachChanges: 'Макс. смен подхода',
+        cfg_maxAttempts: 'Макс. попыток',
+      },
+      en: {
+        rolesTitle: 'Roles', settingsTitle: 'Settings', saveLabel: 'Save settings', loadingLabel: 'Loading…',
+        unavailableLabel: 'Settings are managed by the captain_config tool. ',
+        savedLabel: 'Saved. The plugin reloads to apply the new settings.',
+        cfg_captainAttemptBudgetMinutes: 'Captain attempt minutes',
+        cfg_executorAttemptBudgetMinutes: 'Executor attempt minutes',
+        cfg_captainSessionBudgetMinutes: 'Captain session minutes',
+        cfg_executorSessionBudgetMinutes: 'Executor session minutes',
+        cfg_avoidLooping: 'Avoid looping',
+        cfg_loopThreshold: 'Loop threshold',
+        cfg_maxApproachChanges: 'Max approach changes',
+        cfg_maxAttempts: 'Max attempts',
+      },
+    };
+    function tr(t, key, fallback) { const v = t(key); return (v && v !== key) ? v : fallback; }
     function toolRow(name) { return h('li', { key: name, className: 'sc-code' }, name); }
     const CONFIG_FIELDS = [
       { key: 'captainAttemptBudgetMinutes', label: 'Captain attempt minutes', kind: 'number' },
@@ -62,7 +91,8 @@ window.__ModuleLoader__.load({
       { key: 'maxApproachChanges', label: 'Max approach changes', kind: 'number' },
       { key: 'maxAttempts', label: 'Max attempts', kind: 'number' },
     ];
-    function ConfigForm() {
+    function ConfigForm(props) {
+      const t = props.t;
       const [values, setValues] = React.useState(null);
       const [loading, setLoading] = React.useState(true);
       const [error, setError] = React.useState(null);
@@ -95,20 +125,20 @@ window.__ModuleLoader__.load({
         setError(null);
         fetch('/session-captain/config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ settings: payload }) })
           .then(r => r.json()).then(data => {
-            if (data && data.ok) setNotice('Saved. The plugin reloads to apply the new settings.');
+            if (data && data.ok) setNotice(tr(t, 'savedLabel', 'Saved. The plugin reloads to apply the new settings.'));
             else setError((data && data.reason) || 'save failed');
           }).catch(err => setError(String(err)));
       }
-      if (loading) return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, 'Settings'), h('p', { className: 'sc-fade' }, 'Loading…'));
-      if (!values) return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, 'Settings'), h('p', { className: 'sc-fade' }, 'Settings are managed by the captain_config tool. ' + (error || '')));
+      if (loading) return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, tr(t, 'settingsTitle', 'Settings')), h('p', { className: 'sc-fade' }, tr(t, 'loadingLabel', 'Loading…')));
+      if (!values) return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, tr(t, 'settingsTitle', 'Settings')), h('p', { className: 'sc-fade' }, tr(t, 'unavailableLabel', 'Settings are managed by the captain_config tool. ') + (error || '')));
       return h('div', { className: 'sc-block' },
-        h('h2', { className: 'sc-h2' }, 'Settings'),
+        h('h2', { className: 'sc-h2' }, tr(t, 'settingsTitle', 'Settings')),
         h('div', null, CONFIG_FIELDS.map(f => h('div', { key: f.key, className: 'sc-row' },
-          h('div', { className: 'sc-row-left' }, h('span', { className: 'sc-row-label' }, f.label)),
+          h('div', { className: 'sc-row-left' }, h('span', { className: 'sc-row-label' }, tr(t, 'cfg_' + f.key, f.label))),
           f.kind === 'boolean'
             ? h('input', { type: 'checkbox', className: 'sc-check', checked: !!values[f.key], onChange: e => setField(f.key, e.target.checked, 'boolean') })
             : h('input', { type: 'number', className: 'sc-input', value: values[f.key] ?? '', onChange: e => setField(f.key, e.target.value, 'number') })))),
-        h('div', { className: 'sc-actions' }, h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: save }, 'Save settings')),
+        h('div', { className: 'sc-actions' }, h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: save }, tr(t, 'saveLabel', 'Save settings'))),
         notice ? h('p', { className: 'sc-notice' }, notice) : null,
         error ? h('p', { className: 'sc-error' }, error) : null);
     }
@@ -121,7 +151,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'sc-modal-head' },
                 h('h2', { className: 'sc-h2' }, t('title')),
                 h('button', { type: 'button', className: 'sc-btn-icon', onClick: () => setOpen(false), 'aria-label': 'Close' }, '✕')),
-              h('div', { className: 'sc-modal-body' }, h(ConfigForm, { key: 'header-config' }))))
+              h('div', { className: 'sc-modal-body' }, h(ConfigForm, { t, key: 'header-config' }))))
         : null;
       const mounted = dialog && createPortal && typeof document !== 'undefined' ? createPortal(dialog, document.body) : dialog;
       return h('span', { className: 'sc-actions' },
@@ -141,8 +171,8 @@ window.__ModuleLoader__.load({
         h('style', { key: 'sc-style' }, STYLE),
         h('h1', { className: 'sc-h1' }, t('title')),
         h('p', { className: 'sc-intro' }, t('intro')),
-        h(ConfigForm, { key: 'config' }),
-        h('h2', { className: 'sc-h2' }, t('rolesTitle')),
+        h(ConfigForm, { t, key: 'config' }),
+        h('h2', { className: 'sc-h2' }, tr(t, 'rolesTitle', 'Roles')),
         h('ul', { className: 'sc-list' },
           h('li', null, t('roleCaptain')),
           h('li', null, t('roleExecutor')),
@@ -168,7 +198,9 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, DICTS), 'session-captain: dictionaries');
+        const merged = {};
+        for (const k of Object.keys(DICTS)) merged[k] = { ...DICTS[k], ...(EXTRA[k] || {}) };
+        ctx.effect(() => ctx.locale.register(NS, merged), 'session-captain: dictionaries');
         const t = ctx.locale.bind(NS);
         ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
