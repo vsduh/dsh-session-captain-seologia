@@ -29,6 +29,7 @@ const DEFAULTS = {
   maxApproachChanges: 2,
   maxAttempts: 5,
   hierarchyTheme: 'maritime',
+  language: 'auto',
 }
 
 /** Selectable hierarchy themes (role labels are rendered in the client). */

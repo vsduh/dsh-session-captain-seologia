@@ -34,6 +34,7 @@ window.__ModuleLoader__.load({
 .sc-input { box-sizing:border-box; width:112px; padding:4px 8px; font:inherit; font-size:13px; line-height:20px; color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l2); border-radius:6px; }
 .sc-input:focus-visible { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:1px; }
 .sc-select { width:auto; min-width:210px; }
+.sc-pre { margin:0; padding:10px 12px; background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l2); border-radius:8px; font-size:12px; line-height:18px; white-space:pre-wrap; word-break:break-word; max-height:280px; overflow:auto; color:var(--dsw-alias-label-primary); }
 .sc-check { width:16px; height:16px; margin:0; accent-color:var(--dsw-alias-brand-primary); cursor:pointer; }
 .sc-btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:6px 14px; font:inherit; font-size:13px; font-weight:500; line-height:20px; border-radius:8px; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); cursor:pointer; }
 .sc-btn:hover { background:var(--dsw-alias-bg-layer-1); }
@@ -63,6 +64,12 @@ window.__ModuleLoader__.load({
         themeMaritime: 'Морская', themeMilitary: 'Армейская', themeCorporate: 'Корпоративная', themeFamily: 'Семейная',
         cfg_hierarchyTheme: 'Тема иерархии',
         roleTopDesc: 'командует всеми проектами', roleMidDesc: 'ведёт проект', roleBottomDesc: 'выполняет задачи и докладывает',
+        cfg_language: 'Язык',
+        shareTitle: 'Поделиться',
+        shareHint: 'Скопируйте промпт и отправьте в другой harness, чтобы он установил этот плагин.',
+        sharePrompt: 'Установи плагин DeepSeek Harness «Session captain» (dsh-session-captain-seologia). Репозиторий: https://github.com/vsduh/dsh-session-captain-seologia. Шаги: 1) git clone https://github.com/vsduh/dsh-session-captain-seologia.git; 2) в DeepSeek Harness открой Plugins → Add plugin → local directory и выбери папку; 3) перезапусти Harness, если плагин не активировался. Автор: Viacheslav D · www.SEOlogia.pro',
+        copy: 'Копировать',
+        copied: 'Скопировано',
         unavailableLabel: 'Настройки управляются инструментом captain_config. ',
         savedLabel: 'Сохранено. Плагин перезагрузится, чтобы применить настройки.',
         howLead: 'Всё делается через обычный чат — вы пишете агенту, что нужно, а техническую часть он делает сам.',
@@ -96,6 +103,12 @@ window.__ModuleLoader__.load({
         themeMaritime: 'Maritime', themeMilitary: 'Military', themeCorporate: 'Corporate', themeFamily: 'Family',
         cfg_hierarchyTheme: 'Hierarchy theme',
         roleTopDesc: 'commands all projects', roleMidDesc: 'leads a project', roleBottomDesc: 'works on tasks and reports',
+        cfg_language: 'Language',
+        shareTitle: 'Share',
+        shareHint: 'Copy this prompt and send it to another harness to install this plugin.',
+        sharePrompt: 'Install the DeepSeek Harness plugin "Session captain" (dsh-session-captain-seologia). Repository: https://github.com/vsduh/dsh-session-captain-seologia. Steps: 1) git clone https://github.com/vsduh/dsh-session-captain-seologia.git; 2) in DeepSeek Harness open Plugins → Add plugin → local directory and select the folder; 3) restart Harness if the plugin did not activate. Author: Viacheslav D · www.SEOlogia.pro',
+        copy: 'Copy',
+        copied: 'Copied',
         unavailableLabel: 'Settings are managed by the captain_config tool. ',
         savedLabel: 'Saved. The plugin reloads to apply the new settings.',
         howLead: 'Everything happens in the normal chat — you tell the agent what you need, and it handles the technical part.',
@@ -119,8 +132,46 @@ window.__ModuleLoader__.load({
         cfg_maxApproachChanges: 'Max approach changes',
         cfg_maxAttempts: 'Max attempts',
       },
+      ja: {
+        rolesTitle: '役割', settingsTitle: '設定', saveLabel: '設定を保存', loadingLabel: '読み込み中…',
+        unavailableLabel: '設定は captain_config ツールで管理されます。 ',
+        savedLabel: '保存しました。プラグインは設定を適用するために再読み込みされます。',
+        howLead: 'すべて通常のチャットで行われます — 必要なことをエージェントに伝えれば、技術的な部分はエージェントが処理します。',
+        how1: '「このセッションをプロジェクトのキャプテンにして」 — 既存のプロジェクトを率います。',
+        how2: '「プロジェクトにセッションを追加して…」 — 実行委員として接続されます。',
+        how3: '「タスクを割り当てて…」 — エージェントが適切なセッションを見つけるか新規作成します。',
+        how4: '新しいプロジェクトが必要ですか？「プロジェクトを作成して…」と言ってください。',
+        roleTitle: '役割',
+        makeCaptain: 'このセッションを「キャプテン」にする',
+        captainWarn: 'プロジェクトのキャプテンは 1 人だけです。以前に別のキャプテンが割り当てられていた場合、そのセッションは実行者になります。',
+        captainAsk: 'それでもこのセッションをキャプテンにしますか？',
+        yesCaptain: 'はい、キャプテンにする', cancel: 'キャンセル',
+        captainDone: '完了：このセッションはプロジェクトのキャプテンになりました',
+        cfg_captainAttemptBudgetMinutes: 'キャプテンの試行時間（分）',
+        cfg_executorAttemptBudgetMinutes: '実行委員の試行時間（分）',
+        cfg_captainSessionBudgetMinutes: 'キャプテンのセッション時間（分）',
+        cfg_executorSessionBudgetMinutes: '実行委員のセッション時間（分）',
+        cfg_avoidLooping: 'ループを避ける',
+        cfg_loopThreshold: 'ループしきい値',
+        cfg_maxApproachChanges: '最大アプローチ変更回数',
+        cfg_maxAttempts: '最大試行回数',
+        cfg_language: '言語', cfg_hierarchyTheme: '階層テーマ',
+        roleDirector: 'アドミラル — すべてのプロジェクトとキャプテンを指揮します。', directorTitle: 'アドミラル',
+        admiral: 'アドミラル', captain: 'キャプテン', sailor: 'セーラー',
+        general: '将軍', officer: '将校', private: '兵士',
+        corpDirector: '取締役', manager: 'マネージャー', employee: '社員',
+        papa: 'パパ', mama: 'ママ', child: '子供',
+        themeMaritime: '海事', themeMilitary: '軍隊', themeCorporate: '企業', themeFamily: '家族',
+        roleTopDesc: 'すべてのプロジェクトを指揮', roleMidDesc: 'プロジェクトを率いる', roleBottomDesc: 'タスクを実行し報告',
+        shareTitle: '共有',
+        shareHint: 'このプロンプトをコピーして別のハーネスに送信すると、プラグインをインストールできます。',
+        sharePrompt: 'DeepSeek Harness プラグイン「Session captain」(dsh-session-captain-seologia) をインストールしてください。リポジトリ: https://github.com/vsduh/dsh-session-captain-seologia。手順: 1) git clone https://github.com/vsduh/dsh-session-captain-seologia.git、2) DeepSeek Harness で Plugins → Add plugin → local directory を開きフォルダを選択、3) 有効化されない場合は Harness を再起動。作者: Viacheslav D · www.SEOlogia.pro',
+        copy: 'コピー', copied: 'コピーしました',
+      },
     };
-    function tr(t, key, fallback) { const v = t(key); return (v && v !== key) ? v : fallback; }
+    const MERGED = {};
+    for (const k of Object.keys(DICTS)) MERGED[k] = { ...DICTS[k], ...(EXTRA[k] || {}) };
+    function tr(t, key, fallback) { if (!key) return fallback; const v = t(key); return (v && v !== key) ? v : fallback; }
     const THEME_KEYS = {
       maritime: { top: 'admiral', mid: 'captain', bottom: 'sailor' },
       military: { top: 'general', mid: 'officer', bottom: 'private' },
@@ -142,19 +193,33 @@ window.__ModuleLoader__.load({
       const size = props.size || 18;
       return h('svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'currentColor', 'aria-hidden': 'true', style: { display: 'block' } }, h('path', { d }));
     }
-    function useTheme() {
-      const [theme, setTheme] = React.useState('maritime');
+    function usePluginSettings() {
+      const [s, setS] = React.useState({ language: 'auto', theme: 'maritime' });
       React.useEffect(() => {
         let alive = true;
         fetch('/session-captain/config').then(r => r.json()).then(d => {
-          if (alive && d && d.ok && d.settings && typeof d.settings.hierarchyTheme === 'string') setTheme(d.settings.hierarchyTheme);
+          if (!alive) return;
+          if (d && d.ok && d.settings) setS({ language: d.settings.language || 'auto', theme: d.settings.hierarchyTheme || 'maritime' });
         }).catch(() => {});
         return () => { alive = false; };
       }, []);
-      return theme;
+      return s;
+    }
+    function pickT(t, language) {
+      if (!language || language === 'auto') return t;
+      return (key) => {
+        if (!key) return key;
+        const d = MERGED[language] || MERGED.en || {};
+        if (d[key] !== undefined) return d[key];
+        const en = MERGED.en || {};
+        return en[key] !== undefined ? en[key] : key;
+      };
     }
     function toolRow(name) { return h('li', { key: name, className: 'sc-code' }, name); }
+    const LANGUAGE_NAMES = { auto: 'Auto', en: 'English', ru: 'Русский', fr: 'Français', de: 'Deutsch', es: 'Español', pt: 'Português', it: 'Italiano', zh: '中文', ja: '日本語', ko: '한국어', hi: 'हिन्दी', ar: 'العربية', bn: 'বাংলা', ur: 'اردو', tr: 'Türkçe', vi: 'Tiếng Việt', fa: 'فارسی', id: 'Indonesia', ms: 'Melayu', th: 'ไทย', sw: 'Kiswahili', nl: 'Nederlands', pl: 'Polski', uk: 'Українська', cs: 'Čeština', sk: 'Slovenčina', hu: 'Magyar', ro: 'Română', bg: 'Български', el: 'Ελληνικά', he: 'עברית', sv: 'Svenska', nb: 'Norsk', da: 'Dansk', fi: 'Suomi' };
+    const LANG_OPTIONS = Object.keys(LANGUAGE_NAMES).map(code => ({ value: code, fallback: LANGUAGE_NAMES[code] }));
     const CONFIG_FIELDS = [
+      { key: 'language', label: 'Language', kind: 'select', options: LANG_OPTIONS },
       { key: 'hierarchyTheme', label: 'Hierarchy theme', kind: 'select', options: [
         { value: 'maritime', labelKey: 'themeMaritime', fallback: 'Maritime' },
         { value: 'military', labelKey: 'themeMilitary', fallback: 'Military' },
@@ -258,8 +323,9 @@ window.__ModuleLoader__.load({
         h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: () => setStage('confirm') }, tr(t, 'makeCaptain', 'Make this session the Captain')));
     }
     function HeaderButton(props) {
-      const t = props.t;
-      const theme = useTheme();
+      const s = usePluginSettings();
+      const t = pickT(props.t, s.language);
+      const theme = s.theme;
       const [open, setOpen] = React.useState(false);
       const dialog = open
         ? h('div', { className: 'sc-overlay', onClick: () => setOpen(false) },
@@ -281,10 +347,58 @@ window.__ModuleLoader__.load({
         }, h(ThemeIcon, { theme, size: 18 })),
         mounted);
     }
-    function Section(props) {
+    const SHARE_PATH = 'M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92 1.61 0 2.92-1.31 2.92-2.92s-1.31-2.92-2.92-2.92z';
+    function ShareIcon() { return h('svg', { viewBox: '0 0 24 24', width: 18, height: 18, fill: 'currentColor', 'aria-hidden': 'true', style: { display: 'block' } }, h('path', { d: SHARE_PATH })); }
+    function SharePanel(props) {
       const t = props.t;
-      const theme = useTheme();
-      const L = roleLabels(t, theme);
+      const [copied, setCopied] = React.useState(false);
+      const prompt = t('sharePrompt') || '';
+      function copy() {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(prompt).then(() => setCopied(true)).catch(() => setCopied(false));
+            return;
+          }
+        } catch (e) { /* ignore */ }
+        setCopied(false);
+      }
+      return h('div', { className: 'sc-block' },
+        h('h2', { className: 'sc-h2' }, tr(t, 'shareTitle', 'Share')),
+        h('p', { className: 'sc-fade' }, tr(t, 'shareHint', 'Copy this prompt and send it to another harness to install this plugin.')),
+        h('pre', { className: 'sc-pre' }, prompt),
+        h('div', { className: 'sc-actions' },
+          h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: copy }, copied ? tr(t, 'copied', 'Copied') : tr(t, 'copy', 'Copy')),
+          h('a', { className: 'sc-link', href: 'https://github.com/vsduh/dsh-session-captain-seologia', target: '_blank', rel: 'noreferrer' }, 'GitHub')));
+    }
+    function ShareButton(props) {
+      const s = usePluginSettings();
+      const t = pickT(props.t, s.language);
+      const [open, setOpen] = React.useState(false);
+      const label = tr(t, 'shareTitle', 'Share');
+      const dialog = open
+        ? h('div', { className: 'sc-overlay', onClick: () => setOpen(false) },
+            h('div', { role: 'dialog', 'aria-modal': 'true', className: 'sc-modal', onClick: e => e.stopPropagation() },
+              h('div', { className: 'sc-modal-head' },
+                h('h2', { className: 'sc-h2' }, label),
+                h('button', { type: 'button', className: 'sc-btn-icon', onClick: () => setOpen(false), 'aria-label': 'Close' }, '✕')),
+              h('div', { className: 'sc-modal-body' }, h(SharePanel, { t }))))
+        : null;
+      const mounted = dialog && createPortal && typeof document !== 'undefined' ? createPortal(dialog, document.body) : dialog;
+      return h('span', { className: 'sc-actions' },
+        h('style', { key: 'sc-style' }, STYLE),
+        h('button', {
+          type: 'button',
+          className: props.text ? 'sc-btn' : 'sc-btn-icon',
+          title: label,
+          'aria-label': label,
+          onClick: () => setOpen(v => !v),
+        }, props.text ? label : h(ShareIcon, null)),
+        mounted);
+    }
+    function Section(props) {
+      const s = usePluginSettings();
+      const t = pickT(props.t, s.language);
+      const L = roleLabels(t, s.theme);
       return h('div', { className: 'sc-root' },
         h('style', { key: 'sc-style' }, STYLE),
         h('h1', { className: 'sc-h1' }, t('title')),
@@ -318,9 +432,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
-        const merged = {};
-        for (const k of Object.keys(DICTS)) merged[k] = { ...DICTS[k], ...(EXTRA[k] || {}) };
-        ctx.effect(() => ctx.locale.register(NS, merged), 'session-captain: dictionaries');
+        ctx.effect(() => ctx.locale.register(NS, MERGED), 'session-captain: dictionaries');
         const t = ctx.locale.bind(NS);
         ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
@@ -334,6 +446,18 @@ window.__ModuleLoader__.load({
           order: 10,
           label: () => t('title'),
         }, (props) => h(HeaderButton, { t, ...props }))), 'session-captain: header entry');
+        ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+          name: 'conversation.session.header.actions',
+          id: 'session-captain-share',
+          order: 11,
+          label: () => tr(t, 'shareTitle', 'Share'),
+        }, (props) => h(ShareButton, { t, ...props }))), 'session-captain: header share');
+        ctx.effect(() => ctx.slots.inject('settings.action', () => ctx.slots.register({
+          name: 'settings.action',
+          id: 'session-captain-share',
+          order: 10,
+          label: () => tr(t, 'shareTitle', 'Share'),
+        }, (props) => h(ShareButton, { t, text: true, ...props }))), 'session-captain: settings share');
       },
     };
   },
