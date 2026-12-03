@@ -74,6 +74,8 @@ window.__ModuleLoader__.load({
         copied: 'Скопировано',
         notInProject: 'Не в проекте',
         cfg_familyChild: 'Ребёнок', childRandom: 'Случайно', childBoy: 'Мальчик', childGirl: 'Девочка',
+        setAdmiral: 'Назначить Адмиралом', clearAdmiral: 'Снять Адмирала',
+        admiralSet: 'Эта сессия теперь Адмирал.', admiralCleared: 'Адмирал снят.',
         unavailableLabel: 'Настройки управляются инструментом captain_config. ',
         savedLabel: 'Сохранено. Плагин перезагрузится, чтобы применить настройки.',
         howLead: 'Всё делается через обычный чат — вы пишете агенту, что нужно, а техническую часть он делает сам.',
@@ -117,6 +119,8 @@ window.__ModuleLoader__.load({
         copied: 'Copied',
         notInProject: 'Not in a project',
         cfg_familyChild: 'Child', childRandom: 'Random', childBoy: 'Boy', childGirl: 'Girl',
+        setAdmiral: 'Make this session the Admiral', clearAdmiral: 'Clear the Admiral',
+        admiralSet: 'This session is now the Admiral.', admiralCleared: 'The Admiral designation was cleared.',
         unavailableLabel: 'Settings are managed by the captain_config tool. ',
         savedLabel: 'Saved. The plugin reloads to apply the new settings.',
         howLead: 'Everything happens in the normal chat — you tell the agent what you need, and it handles the technical part.',
@@ -181,6 +185,8 @@ window.__ModuleLoader__.load({
         copy: 'コピー', copied: 'コピーしました',
         notInProject: 'プロジェクト外',
         cfg_familyChild: '子供', childRandom: 'ランダム', childBoy: '男の子', childGirl: '女の子',
+        setAdmiral: 'このセッションをアドミラルにする', clearAdmiral: 'アドミラルを解除',
+        admiralSet: 'このセッションはアドミラルになりました。', admiralCleared: 'アドミラルの指定を解除しました。',
       },
     };
     const MERGED = {};
@@ -417,6 +423,18 @@ window.__ModuleLoader__.load({
             else { setStage('error'); setMessage((data && data.reason) || 'failed'); }
           }).catch(err => { setStage('error'); setMessage(String(err)); });
       }
+      function admiralCall(action) {
+        if (action === 'set' && !sessionId) { setStage('error'); setMessage('session id unavailable'); return; }
+        setStage('saving');
+        fetch('/session-captain/admiral', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId, action }) })
+          .then(r => r.json()).then(data => {
+            if (data && data.ok) {
+              setStage('done');
+              setMessage(action === 'set' ? tr(t, 'admiralSet', 'This session is now the Admiral.') : tr(t, 'admiralCleared', 'The Admiral designation was cleared.'));
+              try { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(CHANGED_EVENT)); } catch (e) { /* ignore */ }
+            } else { setStage('error'); setMessage((data && data.reason) || 'failed'); }
+          }).catch(err => { setStage('error'); setMessage(String(err)); });
+      }
       if (stage === 'saving') return h('p', { className: 'sc-fade' }, tr(t, 'loadingLabel', 'Loading…'));
       if (stage === 'done') return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')), h('p', { className: 'sc-notice' }, message || tr(t, 'captainDone', 'Done')));
       if (stage === 'error') return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')), h('p', { className: 'sc-error' }, String(message)), h('button', { type: 'button', className: 'sc-btn', onClick: () => setStage('idle') }, tr(t, 'cancel', 'Cancel')));
@@ -438,10 +456,13 @@ window.__ModuleLoader__.load({
       } else if (role === 'captain' || role === 'admiral') {
         buttons.push(h('button', { type: 'button', className: 'sc-btn', onClick: () => setStage('confirm') }, tr(t, 'makeCaptain', 'Make this session the Captain')));
       }
+      const admiralBtn = role === 'admiral'
+        ? h('button', { type: 'button', className: 'sc-btn', onClick: () => admiralCall('clear') }, tr(t, 'clearAdmiral', 'Clear the Admiral'))
+        : h('button', { type: 'button', className: 'sc-btn', onClick: () => admiralCall('set') }, tr(t, 'setAdmiral', 'Make this session the Admiral'));
       return h('div', { className: 'sc-block' },
         h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')),
         h('p', { className: 'sc-p' }, roleName),
-        h('div', { className: 'sc-actions' }, ...buttons));
+        h('div', { className: 'sc-actions' }, ...buttons, admiralBtn));
     }
     function HeaderButton(props) {
       const s = usePluginSettings();
