@@ -1012,6 +1012,37 @@ export async function apply(ctx, config) {
         sendJson(res, 200, { ok: true, action, sessionId })
       },
     }))
+
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: '/session-captain/admiral',
+      handler: async (req, res) => {
+        if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
+        if (req.method !== 'POST') { sendJson(res, 405, { ok: false, reason: 'method not allowed' }); return }
+        let parsed
+        try { parsed = JSON.parse((await readBody(req)) || '{}') } catch { sendJson(res, 400, { ok: false, reason: 'invalid json' }); return }
+        const sessionId = parsed?.sessionId
+        const action = parsed?.action || 'set'
+        if (action === 'set') {
+          if (!sessionId || typeof sessionId !== 'string') { sendJson(res, 400, { ok: false, reason: 'sessionId is required' }); return }
+          const cwd = ctx.agents.get(sessionId)?.session.header.cwd
+          if (!cwd) { sendJson(res, 404, { ok: false, reason: 'session not found' }); return }
+          try {
+            await domain.global.set({ directorSessionId: sessionId })
+            state.directorSessionId = sessionId
+            sendJson(res, 200, { ok: true, action: 'set', sessionId })
+          } catch (err) { sendJson(res, 500, { ok: false, reason: 'failed to save the Admiral designation: ' + String(err) }) }
+        } else if (action === 'clear') {
+          try {
+            await domain.global.set({ directorSessionId: undefined })
+            state.directorSessionId = undefined
+            sendJson(res, 200, { ok: true, action: 'clear' })
+          } catch (err) { sendJson(res, 500, { ok: false, reason: 'failed to clear the Admiral designation: ' + String(err) }) }
+        } else {
+          sendJson(res, 400, { ok: false, reason: 'action must be set or clear' })
+        }
+      },
+    }))
   }
 
   ctx.systemPrompt.section({
