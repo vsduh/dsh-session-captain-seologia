@@ -3,6 +3,11 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
+    let createPortal = null;
+    try {
+      const ReactDOM = require('react-dom');
+      createPortal = ReactDOM ? (ReactDOM.createPortal || (ReactDOM.default && ReactDOM.default.createPortal)) : null;
+    } catch (e) { createPortal = null; }
     const NS = 'settings.sessionCaptain';
     const TOOLS = {
       admin: ['captain_project_create', 'captain_project_list', 'captain_project_update', 'captain_project_delete', 'captain_set_director', 'captain_list_sessions'],
@@ -72,6 +77,46 @@ window.__ModuleLoader__.load({
         notice ? h('p', null, notice) : null,
         error ? h('p', null, error) : null);
     }
+    function HeaderButton(props) {
+      const t = props.t;
+      const [open, setOpen] = React.useState(false);
+      const dialog = open
+        ? h('div', {
+            style: { position: 'fixed', inset: 0, zIndex: 10000, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+            onClick: () => setOpen(false),
+          },
+            h('div', {
+              role: 'dialog',
+              'aria-modal': 'true',
+              style: {
+                background: 'var(--dsw-alias-bg-overlay, Canvas)',
+                color: 'var(--dsw-alias-label-primary, CanvasText)',
+                border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.3))',
+                borderRadius: 12,
+                boxShadow: '0 12px 40px rgba(0,0,0,0.45)',
+                padding: 20,
+                width: 'min(640px, 92vw)',
+                maxHeight: '82vh',
+                overflow: 'auto',
+              },
+              onClick: e => e.stopPropagation(),
+            },
+              h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 8 } },
+                h('h2', { style: { margin: 0 } }, t('title')),
+                h('button', { type: 'button', onClick: () => setOpen(false), 'aria-label': 'Close' }, '✕')),
+              h(ConfigForm, { key: 'header-config' })))
+        : null;
+      const mounted = dialog && createPortal && typeof document !== 'undefined' ? createPortal(dialog, document.body) : dialog;
+      return h('span', { style: { display: 'inline-flex', alignItems: 'center' } },
+        h('button', {
+          type: 'button',
+          title: t('title'),
+          'aria-label': t('title'),
+          onClick: () => setOpen(v => !v),
+          style: { cursor: 'pointer', background: 'transparent', border: 'none', color: 'inherit', padding: '2px 6px', fontSize: 15, lineHeight: 1 },
+        }, '⚓'),
+        mounted);
+    }
     function Section(props) {
       const t = props.t;
       return h('div', { style: { maxWidth: 680, padding: '4px 0' } },
@@ -112,6 +157,12 @@ window.__ModuleLoader__.load({
           order: 60,
           label: () => t('title'),
         }, (props) => h(Section, { t, ...props }))), 'session-captain: settings page');
+        ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+          name: 'conversation.session.header.actions',
+          id: 'session-captain',
+          order: 10,
+          label: () => t('title'),
+        }, (props) => h(HeaderButton, { t, ...props }))), 'session-captain: header entry');
       },
     };
   },
