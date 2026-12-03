@@ -867,10 +867,9 @@ export async function apply(ctx, config) {
   // Guidance
   // -------------------------------------------------------------------------
 
-  // GUI settings endpoint: read/update the plugin config over HTTP (loopback only).
+  // GUI endpoints (loopback only): read/update settings, and make a session the Captain.
   const webServer = ctx.get('webServer')
   if (webServer) {
-    const configPath = '/session-captain/config'
     const entry = ctx.fiber?.entry
     const sendJson = (res, status, payload) => {
       res.statusCode = status
@@ -881,17 +880,21 @@ export async function apply(ctx, config) {
       const addr = req.socket?.remoteAddress ?? ''
       return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1' || addr === '::ffff:7f00:1'
     }
+    const readBody = async (req) => {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      return body
+    }
+
     ctx.effect(() => webServer.register({
       kind: 'exact',
-      path: configPath,
+      path: '/session-captain/config',
       handler: async (req, res) => {
         if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
         if (req.method === 'GET') { sendJson(res, 200, { ok: true, settings: { ...cfg } }); return }
         if (req.method !== 'POST') { sendJson(res, 405, { ok: false, reason: 'method not allowed' }); return }
-        let body = ''
-        for await (const chunk of req) body += chunk
         let parsed
-        try { parsed = JSON.parse(body || '{}') } catch { sendJson(res, 400, { ok: false, reason: 'invalid json' }); return }
+        try { parsed = JSON.parse((await readBody(req)) || '{}') } catch { sendJson(res, 400, { ok: false, reason: 'invalid json' }); return }
         const editor = ctx.get('configEditor')
         if (!editor || entry === undefined) { sendJson(res, 503, { ok: false, reason: 'config cannot be saved in this profile' }); return }
         const changes = {}
@@ -902,6 +905,43 @@ export async function apply(ctx, config) {
         } catch (error) {
           sendJson(res, 500, { ok: false, reason: String(error) })
         }
+      },
+    }))
+
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: '/session-captain/captain',
+      handler: async (req, res) => {
+        if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
+        if (req.method !== 'POST') { sendJson(res, 405, { ok: false, reason: 'method not allowed' }); return }
+        let parsed
+        try { parsed = JSON.parse((await readBody(req)) || '{}') } catch { sendJson(res, 400, { ok: false, reason: 'invalid json' }); return }
+        const sessionId = parsed?.sessionId
+        if (!sessionId || typeof sessionId !== 'string') { sendJson(res, 400, { ok: false, reason: 'sessionId is required' }); return }
+        const cwd = ctx.agents.get(sessionId)?.session.header.cwd
+        if (!cwd) { sendJson(res, 404, { ok: false, reason: 'session not found' }); return }
+        let projectId = null
+        let project = null
+        for (const [id, p] of projects.entries()) {
+          if (p.cwd === cwd) { projectId = id; project = p; break }
+        }
+        if (!project) {
+          const all = [...projects.entries()]
+          if (all.length === 1) { projectId = all[0][0]; project = all[0][1] }
+        }
+        if (!project) { sendJson(res, 404, { ok: false, reason: 'no project in this workspace' }); return }
+        const previousCaptain = project.captainSessionId
+        const members = new Set(project.memberSessionIds ?? [])
+        if (previousCaptain !== sessionId) members.add(previousCaptain)
+        members.delete(sessionId)
+        const next = { ...project, captainSessionId: sessionId, memberSessionIds: [...members], updatedAt: new Date().toISOString() }
+        await projects.put(projectId, next)
+        rebuildIndex()
+        sendJson(res, 200, {
+          ok: true,
+          project: { id: projectId, name: project.name },
+          previousCaptain: previousCaptain === sessionId ? null : previousCaptain,
+        })
       },
     }))
   }
