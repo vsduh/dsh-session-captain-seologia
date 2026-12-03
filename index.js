@@ -348,7 +348,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_project_create',
-    'Create an orchestration project: one Captain session coordinates Executor sessions. The caller becomes Captain unless another session id is given.',
+    'Create an orchestration project: one Captain session coordinates Executor sessions. The caller becomes Captain unless another session id is given. Reuses an existing project with the same name and Captain instead of creating a duplicate.',
     { type: 'object', properties: {
       name: { type: 'string', description: 'Project name.' },
       cwd: { type: 'string', description: 'Shared working directory; defaults to the caller session directory.' },
@@ -358,10 +358,16 @@ export async function apply(ctx, config) {
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_project_create')
       requireMode(caller, 'workspace-write')
-      const id = `project-${randomUUID()}`
-      const now = new Date().toISOString()
       const captain = args.captain_session_id ?? caller.id
       const cwd = args.cwd ?? caller.session.header.cwd
+      // Idempotent: reuse an existing project with the same name for the same Captain.
+      for (const [, existing] of projects.entries()) {
+        if (existing.captainSessionId === captain && existing.name === args.name) {
+          return { ok: true, reused: true, project: existing }
+        }
+      }
+      const id = `project-${randomUUID()}`
+      const now = new Date().toISOString()
       const record = {
         id,
         name: args.name,
@@ -373,7 +379,7 @@ export async function apply(ctx, config) {
       }
       await projects.put(id, record)
       rebuildIndex()
-      return { ok: true, project: record }
+      return { ok: true, reused: false, project: record }
     },
   )
 
