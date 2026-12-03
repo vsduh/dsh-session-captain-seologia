@@ -377,7 +377,7 @@ window.__ModuleLoader__.load({
       if (!values) return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, tr(t, 'settingsTitle', 'Settings')), h('p', { className: 'sc-fade' }, tr(t, 'unavailableLabel', 'Settings are managed by the captain_config tool. ') + (error || '')));
       return h('div', { className: 'sc-block' },
         h('h2', { className: 'sc-h2' }, tr(t, 'settingsTitle', 'Settings')),
-        h('div', null, CONFIG_FIELDS.map(f => h('div', { key: f.key, className: 'sc-row' },
+        h('div', null, CONFIG_FIELDS.filter(f => f.key !== 'familyChild' || values.hierarchyTheme === 'family').map(f => h('div', { key: f.key, className: 'sc-row' },
           h('div', { className: 'sc-row-left' }, h('span', { className: 'sc-row-label' }, tr(t, 'cfg_' + f.key, f.label))),
           f.kind === 'boolean'
             ? h('input', { type: 'checkbox', className: 'sc-check', checked: !!values[f.key], onChange: e => setField(f.key, e.target.checked, 'boolean') })
