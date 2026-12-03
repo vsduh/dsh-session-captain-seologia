@@ -263,15 +263,20 @@ window.__ModuleLoader__.load({
       const [role, setRole] = React.useState('none');
       React.useEffect(() => {
         let alive = true;
-        fetch('/session-captain/state').then(r => r.json()).then(d => {
-          if (!alive || !d || !d.ok) return;
-          let next = 'none';
-          if (d.director && d.director === sessionId) next = 'admiral';
-          else if ((d.projects || []).some(p => p.captainSessionId === sessionId)) next = 'captain';
-          else if ((d.projects || []).some(p => (p.memberSessionIds || []).includes(sessionId))) next = 'executor';
-          setRole(next);
-        }).catch(() => {});
-        return () => { alive = false; };
+        function load() {
+          fetch('/session-captain/state').then(r => r.json()).then(d => {
+            if (!alive || !d || !d.ok) return;
+            let next = 'none';
+            if (d.director && d.director === sessionId) next = 'admiral';
+            else if ((d.projects || []).some(p => p.captainSessionId === sessionId)) next = 'captain';
+            else if ((d.projects || []).some(p => (p.memberSessionIds || []).includes(sessionId))) next = 'executor';
+            setRole(next);
+          }).catch(() => {});
+        }
+        load();
+        const onChange = () => { if (alive) load(); };
+        if (typeof window !== 'undefined') window.addEventListener(CHANGED_EVENT, onChange);
+        return () => { alive = false; if (typeof window !== 'undefined') window.removeEventListener(CHANGED_EVENT, onChange); };
       }, [sessionId]);
       return role;
     }
@@ -368,7 +373,7 @@ window.__ModuleLoader__.load({
         setStage('saving');
         fetch('/session-captain/member', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId, action }) })
           .then(r => r.json()).then(data => {
-            if (data && data.ok) { setStage('done'); setMessage(action === 'add' ? tr(t, 'addedToProject', 'Added to the project.') : tr(t, 'removedFromProject', 'Removed from the project.')); }
+            if (data && data.ok) { setStage('done'); setMessage(action === 'add' ? tr(t, 'addedToProject', 'Added to the project.') : tr(t, 'removedFromProject', 'Removed from the project.')); try { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(CHANGED_EVENT)); } catch (e) { /* ignore */ } }
             else { setStage('error'); setMessage((data && data.reason) || 'failed'); }
           }).catch(err => { setStage('error'); setMessage(String(err)); });
       }
@@ -377,7 +382,7 @@ window.__ModuleLoader__.load({
         setStage('saving');
         fetch('/session-captain/captain', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId }) })
           .then(r => r.json()).then(data => {
-            if (data && data.ok) { setStage('done'); setMessage(tr(t, 'captainDone', 'This session is now the Captain.') + (data.project ? ' (' + data.project.name + ')' : '')); }
+            if (data && data.ok) { setStage('done'); setMessage(tr(t, 'captainDone', 'This session is now the Captain.') + (data.project ? ' (' + data.project.name + ')' : '')); try { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(CHANGED_EVENT)); } catch (e) { /* ignore */ } }
             else { setStage('error'); setMessage((data && data.reason) || 'failed'); }
           }).catch(err => { setStage('error'); setMessage(String(err)); });
       }
