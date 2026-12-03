@@ -21,11 +21,12 @@ Author: Viacheslav D — [www.SEOlogia.pro](https://www.SEOlogia.pro)
 
 Everything happens in the normal chat — you tell the agent what you need, and it handles the technical part.
 
-1. “Make this session the captain of project …” — the project is created.
+1. “Make this session the captain of the project” — it leads the existing project.
 2. “Add sessions … to the project” — they become executors.
 3. “Assign task …” — the agent finds a matching session or creates a new one.
 4. “Show project status / stop session …” — the captain monitors and controls the team.
-5. Tune budgets and loop/attempt settings in Settings → Session captain, or per project.
+5. Need a new project? Say “Create project …”.
+6. Tune budgets and loop/attempt settings in Settings → Session captain, or per project.
 
 The exact tool names are listed in Settings → Session captain for advanced use.
 
