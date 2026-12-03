@@ -85,6 +85,8 @@ window.__ModuleLoader__.load({
         yesCaptain: 'Да, сделать капитаном',
         cancel: 'Отмена',
         captainDone: 'Готово: эта сессия теперь капитан проекта',
+        addToProject: 'Добавить в проект', removeFromProject: 'Убрать из проекта',
+        addedToProject: 'Добавлено в проект', removedFromProject: 'Убрано из проекта',
         cfg_captainAttemptBudgetMinutes: 'Минут на попытку (капитан)',
         cfg_executorAttemptBudgetMinutes: 'Минут на попытку (исполнитель)',
         cfg_captainSessionBudgetMinutes: 'Минут на сессию (капитан)',
@@ -125,6 +127,8 @@ window.__ModuleLoader__.load({
         yesCaptain: 'Yes, make it the Captain',
         cancel: 'Cancel',
         captainDone: 'Done: this session is now the project Captain',
+        addToProject: 'Add to project', removeFromProject: 'Remove from project',
+        addedToProject: 'Added to the project', removedFromProject: 'Removed from the project',
         cfg_captainAttemptBudgetMinutes: 'Captain attempt minutes',
         cfg_executorAttemptBudgetMinutes: 'Executor attempt minutes',
         cfg_captainSessionBudgetMinutes: 'Captain session minutes',
@@ -149,6 +153,8 @@ window.__ModuleLoader__.load({
         captainAsk: 'それでもこのセッションをキャプテンにしますか？',
         yesCaptain: 'はい、キャプテンにする', cancel: 'キャンセル',
         captainDone: '完了：このセッションはプロジェクトのキャプテンになりました',
+        addToProject: 'プロジェクトに追加', removeFromProject: 'プロジェクトから削除',
+        addedToProject: 'プロジェクトに追加しました', removedFromProject: 'プロジェクトから削除しました',
         cfg_captainAttemptBudgetMinutes: 'キャプテンの試行時間（分）',
         cfg_executorAttemptBudgetMinutes: '実行委員の試行時間（分）',
         cfg_captainSessionBudgetMinutes: 'キャプテンのセッション時間（分）',
@@ -352,19 +358,31 @@ window.__ModuleLoader__.load({
     function CaptainPanel(props) {
       const t = props.t;
       const sessionId = props.sessionId;
+      const role = props.role || 'none';
+      const L = roleLabels(t, props.theme || 'maritime');
+      const roleName = role === 'admiral' ? L.top : role === 'captain' ? L.mid : role === 'executor' ? L.bottom : tr(t, 'notInProject', 'Not in a project');
       const [stage, setStage] = React.useState('idle');
       const [message, setMessage] = React.useState(null);
+      function memberCall(action) {
+        if (!sessionId) { setStage('error'); setMessage('session id unavailable'); return; }
+        setStage('saving');
+        fetch('/session-captain/member', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId, action }) })
+          .then(r => r.json()).then(data => {
+            if (data && data.ok) { setStage('done'); setMessage(action === 'add' ? tr(t, 'addedToProject', 'Added to the project.') : tr(t, 'removedFromProject', 'Removed from the project.')); }
+            else { setStage('error'); setMessage((data && data.reason) || 'failed'); }
+          }).catch(err => { setStage('error'); setMessage(String(err)); });
+      }
       function makeCaptain() {
         if (!sessionId) { setStage('error'); setMessage('session id unavailable'); return; }
         setStage('saving');
         fetch('/session-captain/captain', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId }) })
           .then(r => r.json()).then(data => {
-            if (data && data.ok) { setStage('done'); setMessage(data.project ? data.project.name : null); }
+            if (data && data.ok) { setStage('done'); setMessage(tr(t, 'captainDone', 'This session is now the Captain.') + (data.project ? ' (' + data.project.name + ')' : '')); }
             else { setStage('error'); setMessage((data && data.reason) || 'failed'); }
           }).catch(err => { setStage('error'); setMessage(String(err)); });
       }
       if (stage === 'saving') return h('p', { className: 'sc-fade' }, tr(t, 'loadingLabel', 'Loading…'));
-      if (stage === 'done') return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')), h('p', { className: 'sc-notice' }, tr(t, 'captainDone', 'This session is now the Captain.') + (message ? ' (' + message + ')' : '')));
+      if (stage === 'done') return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')), h('p', { className: 'sc-notice' }, message || tr(t, 'captainDone', 'Done')));
       if (stage === 'error') return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')), h('p', { className: 'sc-error' }, String(message)), h('button', { type: 'button', className: 'sc-btn', onClick: () => setStage('idle') }, tr(t, 'cancel', 'Cancel')));
       if (stage === 'confirm') {
         return h('div', { className: 'sc-block' },
@@ -374,9 +392,20 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: makeCaptain }, tr(t, 'yesCaptain', 'Yes, make it the Captain')),
             h('button', { type: 'button', className: 'sc-btn', onClick: () => setStage('idle') }, tr(t, 'cancel', 'Cancel'))));
       }
+      const buttons = [];
+      if (role === 'none') {
+        buttons.push(h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: () => memberCall('add') }, tr(t, 'addToProject', 'Add to project')));
+        buttons.push(h('button', { type: 'button', className: 'sc-btn', onClick: () => setStage('confirm') }, tr(t, 'makeCaptain', 'Make this session the Captain')));
+      } else if (role === 'executor') {
+        buttons.push(h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: () => setStage('confirm') }, tr(t, 'makeCaptain', 'Make this session the Captain')));
+        buttons.push(h('button', { type: 'button', className: 'sc-btn', onClick: () => memberCall('remove') }, tr(t, 'removeFromProject', 'Remove from project')));
+      } else if (role === 'captain' || role === 'admiral') {
+        buttons.push(h('button', { type: 'button', className: 'sc-btn', onClick: () => setStage('confirm') }, tr(t, 'makeCaptain', 'Make this session the Captain')));
+      }
       return h('div', { className: 'sc-block' },
         h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')),
-        h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: () => setStage('confirm') }, tr(t, 'makeCaptain', 'Make this session the Captain')));
+        h('p', { className: 'sc-p' }, roleName),
+        h('div', { className: 'sc-actions' }, ...buttons));
     }
     function HeaderButton(props) {
       const s = usePluginSettings();
@@ -392,7 +421,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'sc-modal-head' },
                 h('h2', { className: 'sc-h2' }, t('title')),
                 h('button', { type: 'button', className: 'sc-btn-icon', onClick: () => setOpen(false), 'aria-label': 'Close' }, '✕')),
-              h('div', { className: 'sc-modal-body' }, h(CaptainPanel, { t, sessionId: props.sessionId, key: 'captain' }), h(ConfigForm, { t, key: 'header-config' }))))
+              h('div', { className: 'sc-modal-body' }, h(CaptainPanel, { t, sessionId: props.sessionId, role, theme, key: 'captain' }), h(ConfigForm, { t, key: 'header-config' }))))
         : null;
       const mounted = dialog && createPortal && typeof document !== 'undefined' ? createPortal(dialog, document.body) : dialog;
       return h('span', { className: 'sc-actions' },

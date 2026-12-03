@@ -976,6 +976,40 @@ export async function apply(ctx, config) {
         })
       },
     }))
+
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: '/session-captain/member',
+      handler: async (req, res) => {
+        if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
+        if (req.method !== 'POST') { sendJson(res, 405, { ok: false, reason: 'method not allowed' }); return }
+        let parsed
+        try { parsed = JSON.parse((await readBody(req)) || '{}') } catch { sendJson(res, 400, { ok: false, reason: 'invalid json' }); return }
+        const sessionId = parsed?.sessionId
+        const action = parsed?.action
+        if (!sessionId || typeof sessionId !== 'string') { sendJson(res, 400, { ok: false, reason: 'sessionId is required' }); return }
+        if (action !== 'add' && action !== 'remove') { sendJson(res, 400, { ok: false, reason: 'action must be add or remove' }); return }
+        const cwd = ctx.agents.get(sessionId)?.session.header.cwd
+        if (!cwd) { sendJson(res, 404, { ok: false, reason: 'session not found' }); return }
+        let projectId = null
+        let project = null
+        for (const [id, p] of projects.entries()) {
+          if (p.cwd === cwd) { projectId = id; project = p; break }
+        }
+        if (!project) {
+          const all = [...projects.entries()]
+          if (all.length === 1) { projectId = all[0][0]; project = all[0][1] }
+        }
+        if (!project) { sendJson(res, 404, { ok: false, reason: 'no project in this workspace' }); return }
+        if (project.captainSessionId === sessionId) { sendJson(res, 400, { ok: false, reason: 'the Captain cannot be added or removed as an Executor' }); return }
+        const members = new Set(project.memberSessionIds ?? [])
+        if (action === 'add') members.add(sessionId); else members.delete(sessionId)
+        const next = { ...project, memberSessionIds: [...members], updatedAt: new Date().toISOString() }
+        await projects.put(projectId, next)
+        rebuildIndex()
+        sendJson(res, 200, { ok: true, action, sessionId })
+      },
+    }))
   }
 
   ctx.systemPrompt.section({
