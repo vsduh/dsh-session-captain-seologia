@@ -44,7 +44,7 @@ Per-project overrides are set through `captain_project_update` `settings`.
 
 ## Tools
 
-- Management: `captain_project_create`, `captain_project_list`, `captain_project_update`, `captain_project_delete`, `captain_set_director`
+- Management: `captain_project_create`, `captain_project_list`, `captain_project_update`, `captain_project_delete`, `captain_set_director`, `captain_list_sessions`
 - Captain/Director: `captain_status`, `captain_message`, `captain_interrupt`, `captain_redirect`, `captain_find_sessions`, `captain_delegate`
 - Executor: `executor_report`
 - Director: `director_report`, `director_delegate`

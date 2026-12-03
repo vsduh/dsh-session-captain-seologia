@@ -17,7 +17,7 @@ Author: Viacheslav D — [www.SEOlogia.pro](https://www.SEOlogia.pro)
 ## Usage
 
 1. In a session, call `captain_project_create` — it becomes the Captain of a new project.
-2. Add Executors with `captain_project_update` (`member_session_ids`).
+2. Add Executors with `captain_project_update` (`member_session_ids`); use `captain_list_sessions` to see session ids, titles, and roles.
 3. Delegate with `captain_delegate` (reuses a matching session or creates a named one).
 4. Optionally designate a Director with `captain_set_director`.
 5. Tune budgets and loop/attempt settings in the plugin configuration or per project.
