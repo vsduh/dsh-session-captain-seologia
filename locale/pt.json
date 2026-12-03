@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Capitão de sessões · SEOlogia",
+    "description": "Coordena sessões como um projeto: uma sessão Capitão monitora e controla as sessões Executoras, um Diretor orquestra todos os projetos, com mensagens bidirecionais, limites de tempo, prevenção de loops e reutilização de sessões.",
+    "detail": "docs/DETAIL.md"
+  }
+}

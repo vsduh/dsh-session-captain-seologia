@@ -1,0 +1,12 @@
+- insert:
+    - id: session-captain
+      name: 'dsh-session-captain-seologia'
+      config:
+        captainAttemptBudgetMinutes: 20
+        executorAttemptBudgetMinutes: 10
+        captainSessionBudgetMinutes: 240
+        executorSessionBudgetMinutes: 120
+        avoidLooping: true
+        loopThreshold: 3
+        maxApproachChanges: 2
+        maxAttempts: 5

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Session captain · SEOlogia",
+    "description": "Coordinate sessions as a project: a Captain session monitors and controls Executor sessions, a workspace Director orchestrates all projects, with two-way messaging, time budgets, loop avoidance, and find-or-create session reuse.",
+    "detail": "docs/DETAIL.md"
+  }
+}
