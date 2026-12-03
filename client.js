@@ -33,6 +33,7 @@ window.__ModuleLoader__.load({
 .sc-row-hint { font-size:12px; line-height:16px; color:var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
 .sc-input { box-sizing:border-box; width:112px; padding:4px 8px; font:inherit; font-size:13px; line-height:20px; color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l2); border-radius:6px; }
 .sc-input:focus-visible { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:1px; }
+.sc-select { width:auto; min-width:210px; }
 .sc-check { width:16px; height:16px; margin:0; accent-color:var(--dsw-alias-brand-primary); cursor:pointer; }
 .sc-btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:6px 14px; font:inherit; font-size:13px; font-weight:500; line-height:20px; border-radius:8px; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); cursor:pointer; }
 .sc-btn:hover { background:var(--dsw-alias-bg-layer-1); }
@@ -55,6 +56,13 @@ window.__ModuleLoader__.load({
       ru: {
         rolesTitle: 'Роли', settingsTitle: 'Настройки', saveLabel: 'Сохранить настройки', loadingLabel: 'Загрузка…',
         roleDirector: 'Адмирал — командует всеми проектами и капитанами.', directorTitle: 'Адмирал',
+        admiral: 'Адмирал', captain: 'Капитан', sailor: 'Матрос',
+        general: 'Генерал', officer: 'Офицер', private: 'Рядовой',
+        corpDirector: 'Директор', manager: 'Руководитель', employee: 'Сотрудник',
+        papa: 'Папа', mama: 'Мама', child: 'Ребёнок',
+        themeMaritime: 'Морская', themeMilitary: 'Армейская', themeCorporate: 'Корпоративная', themeFamily: 'Семейная',
+        cfg_hierarchyTheme: 'Тема иерархии',
+        roleTopDesc: 'командует всеми проектами', roleMidDesc: 'ведёт проект', roleBottomDesc: 'выполняет задачи и докладывает',
         unavailableLabel: 'Настройки управляются инструментом captain_config. ',
         savedLabel: 'Сохранено. Плагин перезагрузится, чтобы применить настройки.',
         howLead: 'Всё делается через обычный чат — вы пишете агенту, что нужно, а техническую часть он делает сам.',
@@ -81,6 +89,13 @@ window.__ModuleLoader__.load({
       en: {
         rolesTitle: 'Roles', settingsTitle: 'Settings', saveLabel: 'Save settings', loadingLabel: 'Loading…',
         roleDirector: 'Admiral — commands all projects and captains.', directorTitle: 'Admiral',
+        admiral: 'Admiral', captain: 'Captain', sailor: 'Sailor',
+        general: 'General', officer: 'Officer', private: 'Private',
+        corpDirector: 'Director', manager: 'Manager', employee: 'Employee',
+        papa: 'Papa', mama: 'Mama', child: 'Child',
+        themeMaritime: 'Maritime', themeMilitary: 'Military', themeCorporate: 'Corporate', themeFamily: 'Family',
+        cfg_hierarchyTheme: 'Hierarchy theme',
+        roleTopDesc: 'commands all projects', roleMidDesc: 'leads a project', roleBottomDesc: 'works on tasks and reports',
         unavailableLabel: 'Settings are managed by the captain_config tool. ',
         savedLabel: 'Saved. The plugin reloads to apply the new settings.',
         howLead: 'Everything happens in the normal chat — you tell the agent what you need, and it handles the technical part.',
@@ -106,8 +121,46 @@ window.__ModuleLoader__.load({
       },
     };
     function tr(t, key, fallback) { const v = t(key); return (v && v !== key) ? v : fallback; }
+    const THEME_KEYS = {
+      maritime: { top: 'admiral', mid: 'captain', bottom: 'sailor' },
+      military: { top: 'general', mid: 'officer', bottom: 'private' },
+      corporate: { top: 'corpDirector', mid: 'manager', bottom: 'employee' },
+      family: { top: 'papa', mid: 'mama', bottom: 'child' },
+    };
+    function roleLabels(t, theme) {
+      const keys = THEME_KEYS[theme] || THEME_KEYS.maritime;
+      return { top: tr(t, keys.top, keys.top), mid: tr(t, keys.mid, keys.mid), bottom: tr(t, keys.bottom, keys.bottom) };
+    }
+    const ICON_PATHS = {
+      maritime: 'M17 15l1.55 1.55c-.96 1.69-3.33 3.04-5.55 3.37V11h3V9h-3V7.82C14.16 7.4 15 6.3 15 5c0-1.65-1.35-3-3-3S9 3.35 9 5c0 1.3.84 2.4 2 2.82V9H8v2h3v8.92c-2.22-.33-4.59-1.68-5.55-3.37L7 15l-4-3v3c0 2.9 2.09 5.06 5.55 5.63C9.53 20.86 11 22 12 22s2.47-1.14 3.45-1.37C18.91 20.06 21 17.9 21 15v-3l-4 3z',
+      military: 'M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z',
+      corporate: 'M20 7h-4V5l-2-2h-4L8 5v2H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V9c0-1.11-.89-2-2-2zm-6 0h-4V5h4v2z',
+      family: 'M16 4c0-1.11.89-2 2-2s2 .89 2 2-.89 2-2 2-2-.89-2-2zm4 18v-6h2.5l-2.54-7.63A2.01 2.01 0 0 0 18.06 7h-.12a2 2 0 0 0-1.9 1.37l-.86 2.58c1.08.6 1.82 1.73 1.82 3.05v8h3zm-7.5-10.5c.83 0 1.5-.67 1.5-1.5s-.67-1.5-1.5-1.5S11 9.17 11 10s.67 1.5 1.5 1.5zM5.5 6c1.11 0 2-.89 2-2s-.89-2-2-2-2 .89-2 2 .89 2 2 2zm2 16v-7H9V9c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v6h1.5v7h4zm6.5 0v-4h1v-4c0-.83-.67-1.5-1.5-1.5h-2c-.83 0-1.5.67-1.5 1.5v4h1v4h3z',
+    };
+    function ThemeIcon(props) {
+      const d = ICON_PATHS[props.theme] || ICON_PATHS.maritime;
+      const size = props.size || 18;
+      return h('svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'currentColor', 'aria-hidden': 'true', style: { display: 'block' } }, h('path', { d }));
+    }
+    function useTheme() {
+      const [theme, setTheme] = React.useState('maritime');
+      React.useEffect(() => {
+        let alive = true;
+        fetch('/session-captain/config').then(r => r.json()).then(d => {
+          if (alive && d && d.ok && d.settings && typeof d.settings.hierarchyTheme === 'string') setTheme(d.settings.hierarchyTheme);
+        }).catch(() => {});
+        return () => { alive = false; };
+      }, []);
+      return theme;
+    }
     function toolRow(name) { return h('li', { key: name, className: 'sc-code' }, name); }
     const CONFIG_FIELDS = [
+      { key: 'hierarchyTheme', label: 'Hierarchy theme', kind: 'select', options: [
+        { value: 'maritime', labelKey: 'themeMaritime', fallback: 'Maritime' },
+        { value: 'military', labelKey: 'themeMilitary', fallback: 'Military' },
+        { value: 'corporate', labelKey: 'themeCorporate', fallback: 'Corporate' },
+        { value: 'family', labelKey: 'themeFamily', fallback: 'Family' },
+      ] },
       { key: 'captainAttemptBudgetMinutes', label: 'Captain attempt minutes', kind: 'number' },
       { key: 'executorAttemptBudgetMinutes', label: 'Executor attempt minutes', kind: 'number' },
       { key: 'captainSessionBudgetMinutes', label: 'Captain session minutes', kind: 'number' },
@@ -146,7 +199,11 @@ window.__ModuleLoader__.load({
             const n = Number(v);
             if (!Number.isFinite(n) || n < 1) { setError(f.key + ' must be a positive number'); return; }
             payload[f.key] = n;
-          } else payload[f.key] = !!v;
+          } else if (f.kind === 'boolean') {
+            payload[f.key] = !!v;
+          } else {
+            payload[f.key] = String(v ?? '');
+          }
         }
         setError(null);
         fetch('/session-captain/config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ settings: payload }) })
@@ -163,7 +220,10 @@ window.__ModuleLoader__.load({
           h('div', { className: 'sc-row-left' }, h('span', { className: 'sc-row-label' }, tr(t, 'cfg_' + f.key, f.label))),
           f.kind === 'boolean'
             ? h('input', { type: 'checkbox', className: 'sc-check', checked: !!values[f.key], onChange: e => setField(f.key, e.target.checked, 'boolean') })
-            : h('input', { type: 'number', className: 'sc-input', value: values[f.key] ?? '', onChange: e => setField(f.key, e.target.value, 'number') })))),
+            : f.kind === 'select'
+              ? h('select', { className: 'sc-input sc-select', value: values[f.key] ?? '', onChange: e => setField(f.key, e.target.value, 'select') },
+                  f.options.map(o => h('option', { key: o.value, value: o.value }, tr(t, o.labelKey, o.fallback))))
+              : h('input', { type: 'number', className: 'sc-input', value: values[f.key] ?? '', onChange: e => setField(f.key, e.target.value, 'number') })))),
         h('div', { className: 'sc-actions' }, h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: save }, tr(t, 'saveLabel', 'Save settings'))),
         notice ? h('p', { className: 'sc-notice' }, notice) : null,
         error ? h('p', { className: 'sc-error' }, error) : null);
@@ -199,6 +259,7 @@ window.__ModuleLoader__.load({
     }
     function HeaderButton(props) {
       const t = props.t;
+      const theme = useTheme();
       const [open, setOpen] = React.useState(false);
       const dialog = open
         ? h('div', { className: 'sc-overlay', onClick: () => setOpen(false) },
@@ -217,11 +278,13 @@ window.__ModuleLoader__.load({
           title: t('title'),
           'aria-label': t('title'),
           onClick: () => setOpen(v => !v),
-        }, '⚓'),
+        }, h(ThemeIcon, { theme, size: 18 })),
         mounted);
     }
     function Section(props) {
       const t = props.t;
+      const theme = useTheme();
+      const L = roleLabels(t, theme);
       return h('div', { className: 'sc-root' },
         h('style', { key: 'sc-style' }, STYLE),
         h('h1', { className: 'sc-h1' }, t('title')),
@@ -229,17 +292,17 @@ window.__ModuleLoader__.load({
         h(ConfigForm, { t, key: 'config' }),
         h('h2', { className: 'sc-h2' }, tr(t, 'rolesTitle', 'Roles')),
         h('ul', { className: 'sc-list' },
-          h('li', null, t('roleCaptain')),
-          h('li', null, t('roleExecutor')),
-          h('li', null, t('roleDirector'))),
+          h('li', null, L.top + ' — ' + tr(t, 'roleTopDesc', 'commands all projects')),
+          h('li', null, L.mid + ' — ' + tr(t, 'roleMidDesc', 'leads a project')),
+          h('li', null, L.bottom + ' — ' + tr(t, 'roleBottomDesc', 'works on tasks and reports'))),
         h('h2', { className: 'sc-h2' }, t('toolsTitle')),
-        h('h3', { className: 'sc-h3' }, t('adminTitle')),
+        h('h3', { className: 'sc-h3' }, tr(t, 'adminTitle', 'Project management')),
         h('ul', { className: 'sc-list' }, TOOLS.admin.map(toolRow)),
-        h('h3', { className: 'sc-h3' }, t('captainTitle')),
+        h('h3', { className: 'sc-h3' }, L.mid + ' / ' + L.top),
         h('ul', { className: 'sc-list' }, TOOLS.captain.map(toolRow)),
-        h('h3', { className: 'sc-h3' }, t('executorTitle')),
+        h('h3', { className: 'sc-h3' }, L.bottom),
         h('ul', { className: 'sc-list' }, TOOLS.executor.map(toolRow)),
-        h('h3', { className: 'sc-h3' }, t('directorTitle')),
+        h('h3', { className: 'sc-h3' }, L.top),
         h('ul', { className: 'sc-list' }, TOOLS.director.map(toolRow)),
         h('h2', { className: 'sc-h2' }, t('howTitle')),
         tr(t, 'howLead', '') ? h('p', { className: 'sc-p' }, tr(t, 'howLead', '')) : null,

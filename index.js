@@ -28,7 +28,11 @@ const DEFAULTS = {
   loopThreshold: 3,
   maxApproachChanges: 2,
   maxAttempts: 5,
+  hierarchyTheme: 'maritime',
 }
+
+/** Selectable hierarchy themes (role labels are rendered in the client). */
+const THEME_VALUES = ['maritime', 'military', 'corporate', 'family']
 
 // ---------------------------------------------------------------------------
 // Minimal zod-compatible validators for the storage-domain record schemas.
@@ -907,7 +911,11 @@ export async function apply(ctx, config) {
         const editor = ctx.get('configEditor')
         if (!editor || entry === undefined) { sendJson(res, 503, { ok: false, reason: 'config cannot be saved in this profile' }); return }
         const changes = {}
-        for (const [key, value] of Object.entries(parsed?.settings ?? {})) if (key in cfg) changes[key] = value
+        for (const [key, value] of Object.entries(parsed?.settings ?? {})) {
+          if (!(key in cfg)) continue
+          if (key === 'hierarchyTheme' && !THEME_VALUES.includes(value)) continue
+          changes[key] = value
+        }
         try {
           await editor.edit(entry, current => ({ ...current, ...changes }))
           sendJson(res, 200, { ok: true, applied: true, settings: changes })

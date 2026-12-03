@@ -10,3 +10,4 @@
         loopThreshold: 3
         maxApproachChanges: 2
         maxAttempts: 5
+        hierarchyTheme: maritime
