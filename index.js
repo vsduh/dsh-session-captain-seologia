@@ -30,6 +30,7 @@ const DEFAULTS = {
   maxAttempts: 5,
   hierarchyTheme: 'maritime',
   language: 'auto',
+  familyChild: 'random',
 }
 
 /** Selectable hierarchy themes (role labels are rendered in the client). */
@@ -915,6 +916,7 @@ export async function apply(ctx, config) {
         for (const [key, value] of Object.entries(parsed?.settings ?? {})) {
           if (!(key in cfg)) continue
           if (key === 'hierarchyTheme' && !THEME_VALUES.includes(value)) continue
+          if (key === 'familyChild' && !['random', 'boy', 'girl'].includes(value)) continue
           changes[key] = value
         }
         try {
