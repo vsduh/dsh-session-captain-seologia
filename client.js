@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const NS = 'settings.sessionCaptain';
     const TOOLS = {
-      admin: ['captain_project_create', 'captain_project_list', 'captain_project_update', 'captain_project_delete', 'captain_set_director'],
+      admin: ['captain_project_create', 'captain_project_list', 'captain_project_update', 'captain_project_delete', 'captain_set_director', 'captain_list_sessions'],
       captain: ['captain_status', 'captain_message', 'captain_interrupt', 'captain_redirect', 'captain_find_sessions', 'captain_delegate'],
       executor: ['executor_report'],
       director: ['director_report', 'director_delegate'],

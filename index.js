@@ -488,19 +488,24 @@ export async function apply(ctx, config) {
     'List sessions in the workspace with their ids, titles, live state, and project role, so you can pick a Captain and Executors or discover sessions not yet in a project.',
     { type: 'object', properties: {
       cwd: { type: 'string', description: 'Workspace directory to list; defaults to the caller session directory.' },
+      limit: { type: 'integer', description: 'Max sessions to return, 1..200; defaults to 100.' },
     } },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_list_sessions')
       const sq = ctx.get('sessionQuery')
       if (!sq) return { ok: false, reason: 'session listing is unavailable in this deployment' }
+      const limit = args.limit ?? 100
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error('limit must be an integer from 1 through 200')
       const cwd = args.cwd ?? caller.session.header.cwd
       const records = await sq.listSessions()
       const inWorkspace = records.filter(r => r.header.cwd === cwd && r.header.origin !== 'subagent')
-      const titleById = await readTitles(inWorkspace.map(r => r.header.id))
+      const page = inWorkspace.slice(0, limit)
+      const titleById = await readTitles(page.map(r => r.header.id))
       return {
         ok: true,
         cwd,
-        sessions: inWorkspace.map(r => ({
+        total: inWorkspace.length,
+        sessions: page.map(r => ({
           sessionId: r.header.id,
           title: titleById.get(r.header.id) ?? null,
           live: r.live,
