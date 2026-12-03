@@ -400,7 +400,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_project_create',
-    'Create an orchestration project: one Captain session coordinates Executor sessions. The caller becomes Captain unless another session id is given. Reuses an existing project with the same name and Captain instead of creating a duplicate.',
+    'Create a NEW orchestration project: one Captain session coordinates Executor sessions. The caller becomes Captain unless another session id is given. Reuses an existing project with the same name and Captain instead of creating a duplicate. To change the Captain of an existing project, use captain_project_update instead.',
     { type: 'object', properties: {
       name: { type: 'string', description: 'Project name.' },
       cwd: { type: 'string', description: 'Shared working directory; defaults to the caller session directory.' },
@@ -454,7 +454,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_project_update',
-    'Update a project: rename, change Captain, replace Executor membership, or override settings.',
+    'Update a project: rename, change Captain, replace Executor membership, or override settings. Changing the Captain moves the previous Captain to Executors (a project has one Captain at a time). A session may claim Captaincy for itself.',
     { type: 'object', properties: {
       project_id: { type: 'string' },
       name: { type: 'string' },
@@ -468,17 +468,26 @@ export async function apply(ctx, config) {
       const current = projects.get(args.project_id)
       if (!current) throw new Error(`project "${args.project_id}" not found`)
       const role = roleOf(caller.id)
-      if (role !== 'director' && current.captainSessionId !== caller.id) {
-        throw new Error('only the project Captain (or the Director) may update the project')
+      const claimingCaptain = args.captain_session_id === caller.id
+      if (role !== 'director' && current.captainSessionId !== caller.id && !claimingCaptain) {
+        throw new Error('only the project Captain (or the Director), or the session claiming Captaincy, may update the project')
       }
       const next = {
         ...current,
         ...(args.name !== undefined ? { name: args.name } : {}),
-        ...(args.captain_session_id !== undefined ? { captainSessionId: args.captain_session_id } : {}),
-        ...(args.member_session_ids !== undefined ? { memberSessionIds: [...new Set(args.member_session_ids)] } : {}),
         ...(args.settings !== undefined ? { settings: { ...(current.settings ?? {}), ...args.settings } } : {}),
-        updatedAt: new Date().toISOString(),
       }
+      if (args.captain_session_id !== undefined) {
+        const previousCaptain = current.captainSessionId
+        const members = new Set(args.member_session_ids !== undefined ? args.member_session_ids : (current.memberSessionIds ?? []))
+        if (previousCaptain !== args.captain_session_id) members.add(previousCaptain)
+        members.delete(args.captain_session_id)
+        next.captainSessionId = args.captain_session_id
+        next.memberSessionIds = [...members]
+      } else if (args.member_session_ids !== undefined) {
+        next.memberSessionIds = [...new Set(args.member_session_ids)]
+      }
+      next.updatedAt = new Date().toISOString()
       await projects.put(current.id, next)
       rebuildIndex()
       return { ok: true, project: next }
