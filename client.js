@@ -196,15 +196,25 @@ window.__ModuleLoader__.load({
       const size = props.size || 18;
       return h('svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'currentColor', 'aria-hidden': 'true', style: { display: 'block' } }, h('path', { d }));
     }
+    const CHANGED_EVENT = 'session-captain:changed';
     function usePluginSettings() {
       const [s, setS] = React.useState({ language: 'auto', theme: 'maritime' });
       React.useEffect(() => {
         let alive = true;
-        fetch('/session-captain/config').then(r => r.json()).then(d => {
-          if (!alive) return;
-          if (d && d.ok && d.settings) setS({ language: d.settings.language || 'auto', theme: d.settings.hierarchyTheme || 'maritime' });
-        }).catch(() => {});
-        return () => { alive = false; };
+        function load(attempt) {
+          fetch('/session-captain/config').then(r => r.json()).then(d => {
+            if (!alive) return;
+            if (d && d.ok && d.settings) {
+              setS({ language: d.settings.language || 'auto', theme: d.settings.hierarchyTheme || 'maritime' });
+            } else if (attempt < 3) {
+              setTimeout(() => { if (alive) load(attempt + 1); }, 500);
+            }
+          }).catch(() => { if (alive && attempt < 3) setTimeout(() => { if (alive) load(attempt + 1); }, 500); });
+        }
+        load(0);
+        const onChange = () => { if (alive) load(0); };
+        if (typeof window !== 'undefined') window.addEventListener(CHANGED_EVENT, onChange);
+        return () => { alive = false; if (typeof window !== 'undefined') window.removeEventListener(CHANGED_EVENT, onChange); };
       }, []);
       return s;
     }
@@ -303,8 +313,10 @@ window.__ModuleLoader__.load({
         setError(null);
         fetch('/session-captain/config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ settings: payload }) })
           .then(r => r.json()).then(data => {
-            if (data && data.ok) setNotice(tr(t, 'savedLabel', 'Saved. The plugin reloads to apply the new settings.'));
-            else setError((data && data.reason) || 'save failed');
+            if (data && data.ok) {
+              setNotice(tr(t, 'savedLabel', 'Saved. The plugin reloads to apply the new settings.'));
+              try { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(CHANGED_EVENT)); } catch (e) { /* ignore */ }
+            } else setError((data && data.reason) || 'save failed');
           }).catch(err => setError(String(err)));
       }
       if (loading) return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, tr(t, 'settingsTitle', 'Settings')), h('p', { className: 'sc-fade' }, tr(t, 'loadingLabel', 'Loading…')));
