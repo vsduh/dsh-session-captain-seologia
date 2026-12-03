@@ -149,7 +149,7 @@ export async function apply(ctx, config) {
     projects,
     directorSessionId: domain.global.get().directorSessionId,
     captainProjects: new Map(), // sessionId -> Set<projectId>
-    memberProject: new Map(), // sessionId -> projectId
+    memberProjects: new Map(), // sessionId -> Set<projectId>
     loopChains: new WeakMap(), // agent -> { key, count }
     textChains: new WeakMap(), // agent -> { key, count }
     attempts: new Map(), // sessionId -> count
@@ -162,12 +162,16 @@ export async function apply(ctx, config) {
 
   function rebuildIndex() {
     state.captainProjects = new Map()
-    state.memberProject = new Map()
+    state.memberProjects = new Map()
     for (const [id, p] of projects.entries()) {
       const set = state.captainProjects.get(p.captainSessionId) ?? new Set()
       set.add(id)
       state.captainProjects.set(p.captainSessionId, set)
-      for (const m of p.memberSessionIds ?? []) state.memberProject.set(m, id)
+      for (const m of p.memberSessionIds ?? []) {
+        const owned = state.memberProjects.get(m) ?? new Set()
+        owned.add(id)
+        state.memberProjects.set(m, owned)
+      }
     }
   }
   rebuildIndex()
@@ -176,7 +180,7 @@ export async function apply(ctx, config) {
     if (sessionId === undefined) return 'none'
     if (state.directorSessionId !== undefined && sessionId === state.directorSessionId) return 'director'
     if (state.captainProjects.has(sessionId)) return 'captain'
-    if (state.memberProject.has(sessionId)) return 'executor'
+    if (state.memberProjects.has(sessionId) && state.memberProjects.get(sessionId).size > 0) return 'executor'
     return 'none'
   }
 
@@ -308,6 +312,40 @@ export async function apply(ctx, config) {
       }
     } catch { /* optional */ }
     return map
+  }
+
+  /** Heuristic: scheduled/automated session titles (daily briefs, audits). */
+  function isAutoTitle(title) {
+    if (!title) return false
+    return /^Утренний бриф/i.test(title)
+      || /^Ежедневный аудит/i.test(title)
+      || /^Morning brief/i.test(title)
+      || /^Daily security audit/i.test(title)
+  }
+
+  /** Read the latest visible activity of one session (last assistant text + last tool). */
+  async function sessionProgress(sq, sessionId) {
+    try {
+      const surface = await sq.readSurface(sessionId)
+      const events = surface.events ?? []
+      let lastAssistantText = null
+      let lastAssistantAt = null
+      let lastToolName = null
+      let lastToolAt = null
+      for (const ev of events) {
+        if (ev.type === 'assistant/message') {
+          const msg = ev.data?.message
+          const blocks = msg?.content ?? []
+          const texts = blocks.filter(b => b.type === 'text').map(b => b.text)
+          if (texts.length) { lastAssistantText = texts.join(' ').slice(0, 240); lastAssistantAt = ev.time }
+          const tools = blocks.filter(b => b.type === 'tool-call')
+          if (tools.length) { lastToolName = tools[tools.length - 1].name; lastToolAt = ev.time }
+        }
+      }
+      return { lastAssistantText, lastAssistantAt, lastToolName, lastToolAt }
+    } catch {
+      return { lastAssistantText: null, lastAssistantAt: null, lastToolName: null, lastToolAt: null }
+    }
   }
 
   async function createSession(name, task, cwd, modelSelection) {
@@ -489,6 +527,9 @@ export async function apply(ctx, config) {
     { type: 'object', properties: {
       cwd: { type: 'string', description: 'Workspace directory to list; defaults to the caller session directory.' },
       limit: { type: 'integer', description: 'Max sessions to return, 1..200; defaults to 100.' },
+      live_only: { type: 'boolean', description: 'Only sessions currently live.' },
+      unassigned_only: { type: 'boolean', description: 'Only sessions not yet in any project (role "none").' },
+      exclude_auto: { type: 'boolean', description: 'Exclude scheduled/automated sessions (daily briefs, audits).' },
     } },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_list_sessions')
@@ -498,13 +539,17 @@ export async function apply(ctx, config) {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error('limit must be an integer from 1 through 200')
       const cwd = args.cwd ?? caller.session.header.cwd
       const records = await sq.listSessions()
-      const inWorkspace = records.filter(r => r.header.cwd === cwd && r.header.origin !== 'subagent')
-      const page = inWorkspace.slice(0, limit)
-      const titleById = await readTitles(page.map(r => r.header.id))
+      let list = records.filter(r => r.header.cwd === cwd && r.header.origin !== 'subagent')
+      if (args.live_only) list = list.filter(r => r.live)
+      if (args.unassigned_only) list = list.filter(r => roleOf(r.header.id) === 'none')
+      const titleById = await readTitles(list.map(r => r.header.id))
+      if (args.exclude_auto) list = list.filter(r => !isAutoTitle(titleById.get(r.header.id)))
+      const total = list.length
+      const page = list.slice(0, limit)
       return {
         ok: true,
         cwd,
-        total: inWorkspace.length,
+        total,
         sessions: page.map(r => ({
           sessionId: r.header.id,
           title: titleById.get(r.header.id) ?? null,
@@ -512,6 +557,26 @@ export async function apply(ctx, config) {
           role: roleOf(r.header.id),
         })),
       }
+    },
+  )
+
+  registerTool(
+    'captain_config',
+    'Read or change the plugin\'s global settings (time budgets, loop avoidance, attempt limits). Omit settings to read the current values. Changing an ordinary setting restarts the plugin.',
+    { type: 'object', properties: {
+      settings: { type: 'object', additionalProperties: true, description: 'Partial settings to set, e.g. {"loopThreshold": 4, "avoidLooping": true}.' },
+    } },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'captain_config')
+      requireMode(caller, 'workspace-write')
+      if (args.settings === undefined) return { ok: true, settings: { ...cfg } }
+      const editor = ctx.get('configEditor')
+      const entry = ctx.fiber?.entry
+      if (!editor || entry === undefined) throw new Error('configuration cannot be saved in this profile')
+      const changes = {}
+      for (const [key, value] of Object.entries(args.settings)) if (key in cfg) changes[key] = value
+      await editor.edit(entry, current => ({ ...current, ...changes }))
+      return { ok: true, applied: true, settings: changes, note: 'the plugin reloads to apply the new settings' }
     },
   )
 
@@ -551,6 +616,52 @@ export async function apply(ctx, config) {
           sessionRunMs: state.sessionRunMs.get(id) ?? 0,
         }
       })
+      return { ok: true, project: p.name, members }
+    },
+    whenCaptain,
+  )
+
+  registerTool(
+    'captain_progress',
+    'Show what each project member is doing: last assistant text, last tool call, and idle time, by reading recent session activity.',
+    { type: 'object', properties: {
+      project_id: { type: 'string', description: 'Project id; defaults to any project where the caller is Captain.' },
+      limit: { type: 'integer', description: 'Max members to detail, 1..50; defaults to 15.' },
+    } },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'captain_progress')
+      const role = roleOf(caller.id)
+      let projectId = args.project_id
+      if (projectId === undefined) {
+        const owned = state.captainProjects.get(caller.id)
+        if (owned && owned.size === 1) projectId = [...owned][0]
+        else if (owned && owned.size > 1) throw new Error('caller is Captain of several projects — pass project_id')
+        else if (role !== 'director') throw new Error('caller is not a Captain or Director')
+      }
+      const p = projects.get(projectId)
+      if (!p) throw new Error(`project "${projectId}" not found`)
+      if (role !== 'director' && p.captainSessionId !== caller.id) throw new Error('only the project Captain (or the Director) may read progress')
+      const limit = Math.max(1, Math.min(50, args.limit ?? 15))
+      const sq = ctx.get('sessionQuery')
+      if (!sq) return { ok: false, reason: 'session progress is unavailable in this deployment' }
+      const memberIds = [p.captainSessionId, ...(p.memberSessionIds ?? [])].slice(0, limit)
+      const titleById = await readTitles(memberIds)
+      const members = []
+      for (const id of memberIds) {
+        const agent = liveAgent(id)
+        const progress = await sessionProgress(sq, id)
+        const lastAt = Math.max(progress.lastAssistantAt ?? 0, progress.lastToolAt ?? 0) || null
+        members.push({
+          sessionId: id,
+          title: titleById.get(id) ?? null,
+          role: id === p.captainSessionId ? 'captain' : 'executor',
+          live: !!agent,
+          running: agent ? agent.status === 'running' : false,
+          idleMs: lastAt ? Date.now() - lastAt : null,
+          lastAssistantText: progress.lastAssistantText,
+          lastToolName: progress.lastToolName,
+        })
+      }
       return { ok: true, project: p.name, members }
     },
     whenCaptain,
@@ -679,12 +790,21 @@ export async function apply(ctx, config) {
   registerTool(
     'executor_report',
     'Report progress or a result to the Captain of your project.',
-    { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+    { type: 'object', properties: {
+      text: { type: 'string' },
+      project_id: { type: 'string', description: 'Project id; required only when the caller is an Executor of several projects.' },
+    }, required: ['text'] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'executor_report')
       requireMode(caller, 'workspace-write')
-      const projectId = state.memberProject.get(caller.id)
-      if (!projectId) throw new Error('caller is not an Executor of any project')
+      const owned = state.memberProjects.get(caller.id)
+      if (!owned || owned.size === 0) throw new Error('caller is not an Executor of any project')
+      let projectId = args.project_id
+      if (projectId === undefined) {
+        if (owned.size === 1) projectId = [...owned][0]
+        else throw new Error('caller is an Executor of several projects — pass project_id')
+      }
+      if (!owned.has(projectId)) throw new Error('caller is not an Executor of that project')
       const p = projects.get(projectId)
       if (!p) throw new Error('project not found')
       return deliver(p.captainSessionId, `[Executor report] ${args.text}`)
@@ -746,6 +866,45 @@ export async function apply(ctx, config) {
   // -------------------------------------------------------------------------
   // Guidance
   // -------------------------------------------------------------------------
+
+  // GUI settings endpoint: read/update the plugin config over HTTP (loopback only).
+  const webServer = ctx.get('webServer')
+  if (webServer) {
+    const configPath = '/session-captain/config'
+    const entry = ctx.fiber?.entry
+    const sendJson = (res, status, payload) => {
+      res.statusCode = status
+      res.setHeader('content-type', 'application/json; charset=utf-8')
+      res.end(JSON.stringify(payload))
+    }
+    const isLoopback = (req) => {
+      const addr = req.socket?.remoteAddress ?? ''
+      return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1' || addr === '::ffff:7f00:1'
+    }
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: configPath,
+      handler: async (req, res) => {
+        if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
+        if (req.method === 'GET') { sendJson(res, 200, { ok: true, settings: { ...cfg } }); return }
+        if (req.method !== 'POST') { sendJson(res, 405, { ok: false, reason: 'method not allowed' }); return }
+        let body = ''
+        for await (const chunk of req) body += chunk
+        let parsed
+        try { parsed = JSON.parse(body || '{}') } catch { sendJson(res, 400, { ok: false, reason: 'invalid json' }); return }
+        const editor = ctx.get('configEditor')
+        if (!editor || entry === undefined) { sendJson(res, 503, { ok: false, reason: 'config cannot be saved in this profile' }); return }
+        const changes = {}
+        for (const [key, value] of Object.entries(parsed?.settings ?? {})) if (key in cfg) changes[key] = value
+        try {
+          await editor.edit(entry, current => ({ ...current, ...changes }))
+          sendJson(res, 200, { ok: true, applied: true, settings: changes })
+        } catch (error) {
+          sendJson(res, 500, { ok: false, reason: String(error) })
+        }
+      },
+    }))
+  }
 
   ctx.systemPrompt.section({
     name: 'session-captain:policy',

@@ -44,8 +44,8 @@ Per-project overrides are set through `captain_project_update` `settings`.
 
 ## Tools
 
-- Management: `captain_project_create`, `captain_project_list`, `captain_project_update`, `captain_project_delete`, `captain_set_director`, `captain_list_sessions`
-- Captain/Director: `captain_status`, `captain_message`, `captain_interrupt`, `captain_redirect`, `captain_find_sessions`, `captain_delegate`
+- Management: `captain_project_create`, `captain_project_list`, `captain_project_update`, `captain_project_delete`, `captain_set_director`, `captain_list_sessions`, `captain_config`
+- Captain/Director: `captain_status`, `captain_progress`, `captain_message`, `captain_interrupt`, `captain_redirect`, `captain_find_sessions`, `captain_delegate`
 - Executor: `executor_report`
 - Director: `director_report`, `director_delegate`
 
@@ -54,6 +54,10 @@ Per-project overrides are set through `captain_project_update` `settings`.
 - Project state and the Director designation are stored in a durable Cordis **storage domain** (`sessioncaptain`).
 - Control runs over live agents (`ctx.agents`): messaging via `agent.followup`, interruption via `agent.cancel`, and monitoring via `agent/status`.
 - Session reuse uses the host `sessionQuery` service (`searchSessions` + `readTitleSnapshots`); new sessions are created with `ctx.agents.create` and attached to the project's workspace.
+
+## Settings GUI
+
+Open **Settings → Session captain** in the Web GUI to view and change the plugin settings (time budgets, loop avoidance, attempt limits) and to see the role/tool reference and the website link. The form reads and writes the plugin config through a loopback-only endpoint; it falls back to a reference when the endpoint is unavailable.
 
 ## Permissions & safety
 
