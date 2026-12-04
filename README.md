@@ -6,7 +6,7 @@ Author: **Viacheslav D**
 
 Website: [www.SEOlogia.pro](https://www.SEOlogia.pro)
 
-Within a project, one session is the **Captain** and the rest are **Executors**. The Captain sees and controls the Executors' progress through two-way messaging, interruption, and redirection. A workspace **Admiral** (the former "Director") commands every project's Captain with aggregated reports. The plugin enforces **time budgets**, **loop avoidance**, and **attempt limits**, and can **find sessions that already worked on a topic** to reuse them — or **create new, correctly named sessions** when none exist.
+Within a project, one session is the **Captain** and the rest are **Executors**. The Captain sees and controls the Executors' progress through two-way messaging, interruption, and redirection. A workspace **Admiral** (the former "Director") commands every project's Captain with aggregated reports. A read-only **Adviser** watches projects against a decision log, writes memos, and never changes state. The plugin enforces **time budgets**, **loop avoidance**, and **attempt limits**, and can **find sessions that already worked on a topic** to reuse them — or **create new, correctly named sessions** when none exist.
 
 ## Install
 
@@ -44,10 +44,11 @@ Per-project overrides are set through `captain_project_update` `settings`.
 
 ## Tools
 
-- Management: `captain_project_create`, `captain_project_list`, `captain_project_update`, `captain_project_delete`, `captain_set_director`, `captain_list_sessions`, `captain_config`
+- Management: `captain_project_create`, `captain_project_list`, `captain_project_update`, `captain_project_delete`, `captain_set_director`, `captain_set_adviser`, `captain_list_sessions`, `captain_config`
 - Captain/Admiral: `captain_status`, `captain_progress`, `captain_message`, `captain_interrupt`, `captain_redirect`, `captain_find_sessions`, `captain_delegate`
 - Executor: `executor_report`
 - Admiral: `director_report`, `director_delegate`
+- Adviser: `adviser_overview`, `adviser_memo`, `adviser_decisions`, `adviser_ask`
 
 ## How it works
 

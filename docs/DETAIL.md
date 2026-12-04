@@ -9,6 +9,7 @@ Author: Viacheslav D — [www.SEOlogia.pro](https://www.SEOlogia.pro)
 - A **project** is a named group of sessions: one **Captain** and several **Executors**.
 - The **Captain** monitors Executors (live/running state, attempts, loop warnings) and controls them — send messages, interrupt, or redirect to a new approach. Communication is two-way: Executors report back with `executor_report`.
 - A workspace **Admiral** commands every project's Captain with an aggregated report and can delegate work globally.
+- An **Adviser** is a read-only role (global or per-project) that watches projects against a decision log, writes memos (`adviser_memo`), and never changes state. The Admiral designates advisers with `captain_set_adviser` and asks them questions with `adviser_ask`; `adviser_overview` is a read-only snapshot and `adviser_decisions` is the direction memory.
 - **Time budgets** — separately for the Captain and for Executors, per attempt and per session.
 - **Loop avoidance** — a session that repeats the same tool calls or the same answer is nudged to change approach, then interrupted if it keeps looping.
 - **Attempt limits** — after a configured number of attempts a session must change approach.
