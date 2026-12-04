@@ -704,8 +704,8 @@ window.__ModuleLoader__.load({
         else if (/edit|правк|fix|исправ/.test(st)) pct = 50;
         else if (/analy|анализ|research|исслед/.test(st)) pct = 15;
         else if (p.running) pct = 10;
-        else pct = 0;
       }
+      if (pct === null) return null;
       pct = Math.max(0, Math.min(100, Math.round(pct)));
       const color = 'hsl(' + (120 * (pct / 100)) + ',72%,50%)';
       return h('span', { className: 'sc-row-progress', title: (p.stage ? p.stage + ' · ' : '') + pct + '%' },
