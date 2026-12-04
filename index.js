@@ -1492,12 +1492,22 @@ export async function apply(ctx, config) {
         let progress = null
         if (sq) { try { progress = await sessionProgress(sq, sessionId) } catch (e) { /* ignore */ } }
         const lastAt = progress ? (Math.max(progress.lastAssistantAt ?? 0, progress.lastToolAt ?? 0) || null) : null
+        const budget = budgetFor(sessionId)
+        const reported = state.progress.get(sessionId)
+        let pct = (typeof reported === 'number') ? reported : null
+        if (pct === null && budget) {
+          const startedAt = state.attemptStart.get(sessionId)?.startedAt
+          const running = agent ? agent.status === 'running' : false
+          const elapsed = running && startedAt ? Date.now() - startedAt : 0
+          if (elapsed > 0) pct = Math.min(95, Math.max(1, Math.round((elapsed / Math.max(1, budget.attemptMs)) * 100)))
+        }
         sendJson(res, 200, {
           ok: true,
           sessionId,
           role: roleOf(sessionId),
           stage: state.stage.get(sessionId) ?? null,
-          progress: state.progress.get(sessionId) ?? null,
+          progress: pct,
+          reportedProgress: reported ?? null,
           live: !!agent,
           running: agent ? agent.status === 'running' : false,
           idleMs: lastAt ? Date.now() - lastAt : null,
