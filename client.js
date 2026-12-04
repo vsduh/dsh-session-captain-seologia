@@ -214,22 +214,43 @@ window.__ModuleLoader__.load({
       return h('svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'currentColor', 'aria-hidden': 'true', style: { display: 'block' } }, h('path', { d }));
     }
     const CHANGED_EVENT = 'session-captain:changed';
+    let CFG_CACHE = null, CFG_AT = 0, STATE_CACHE = null, STATE_AT = 0;
+    async function fetchConfigShared(force) {
+      const now = Date.now();
+      if (!force && CFG_CACHE && now - CFG_AT < 30000) return { ok: true, settings: CFG_CACHE };
+      try {
+        const d = await (await fetch('/session-captain/config')).json();
+        if (d && d.ok && d.settings) { CFG_CACHE = d.settings; CFG_AT = now; }
+        return d;
+      } catch (e) { return null; }
+    }
+    async function fetchStateShared(force) {
+      const now = Date.now();
+      if (!force && STATE_CACHE && now - STATE_AT < 30000) return STATE_CACHE;
+      try {
+        const d = await (await fetch('/session-captain/state')).json();
+        if (d && d.ok) { STATE_CACHE = d; STATE_AT = now; }
+        return d;
+      } catch (e) { return null; }
+    }
     function usePluginSettings() {
       const [s, setS] = React.useState({ language: 'auto', theme: 'maritime', familyChild: 'random' });
       React.useEffect(() => {
         let alive = true;
-        function load(attempt) {
-          fetch('/session-captain/config').then(r => r.json()).then(d => {
-            if (!alive) return;
-            if (d && d.ok && d.settings) {
-              setS({ language: d.settings.language || 'auto', theme: d.settings.hierarchyTheme || 'maritime', familyChild: d.settings.familyChild || 'random' });
-            } else if (attempt < 3) {
-              setTimeout(() => { if (alive) load(attempt + 1); }, 500);
-            }
-          }).catch(() => { if (alive && attempt < 3) setTimeout(() => { if (alive) load(attempt + 1); }, 500); });
+        function apply(d) {
+          if (!alive || !d || !d.ok || !d.settings) return;
+          setS({ language: d.settings.language || 'auto', theme: d.settings.hierarchyTheme || 'maritime', familyChild: d.settings.familyChild || 'random' });
         }
-        load(0);
-        const onChange = () => { if (alive) load(0); };
+        fetchConfigShared(false).then(apply).catch(() => {});
+        const onChange = () => {
+          function attempt(n) {
+            fetchConfigShared(true).then(d => {
+              if (d && d.ok && d.settings) apply(d);
+              else if (n < 3 && alive) setTimeout(() => attempt(n + 1), 500);
+            }).catch(() => { if (n < 3 && alive) setTimeout(() => attempt(n + 1), 500); });
+          }
+          attempt(0);
+        };
         if (typeof window !== 'undefined') window.addEventListener(CHANGED_EVENT, onChange);
         return () => { alive = false; if (typeof window !== 'undefined') window.removeEventListener(CHANGED_EVENT, onChange); };
       }, []);
@@ -282,24 +303,23 @@ window.__ModuleLoader__.load({
       const d = sym ? sym.d : (ICONS[key] || ICONS.person);
       const vb = sym ? sym.vb : '0 0 24 24';
       const color = role === 'admiral' || role === 'captain' ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)';
-      return h('svg', { viewBox: vb, width: 18, height: 18, fill: 'currentColor', 'aria-hidden': 'true', style: { display: 'block', color } }, h('path', { d }));
+      const size = props.size || 18;
+      return h('svg', { viewBox: vb, width: size, height: size, fill: 'currentColor', 'aria-hidden': 'true', style: { display: 'block', color } }, h('path', { d }));
     }
     function useRole(sessionId) {
       const [role, setRole] = React.useState('none');
       React.useEffect(() => {
         let alive = true;
-        function load() {
-          fetch('/session-captain/state').then(r => r.json()).then(d => {
-            if (!alive || !d || !d.ok) return;
-            let next = 'none';
-            if (d.director && d.director === sessionId) next = 'admiral';
-            else if ((d.projects || []).some(p => p.captainSessionId === sessionId)) next = 'captain';
-            else if ((d.projects || []).some(p => (p.memberSessionIds || []).includes(sessionId))) next = 'executor';
-            setRole(next);
-          }).catch(() => {});
+        function apply(d) {
+          if (!alive || !d || !d.ok) return;
+          let next = 'none';
+          if (d.director && d.director === sessionId) next = 'admiral';
+          else if ((d.projects || []).some(p => p.captainSessionId === sessionId)) next = 'captain';
+          else if ((d.projects || []).some(p => (p.memberSessionIds || []).includes(sessionId))) next = 'executor';
+          setRole(next);
         }
-        load();
-        const onChange = () => { if (alive) load(); };
+        fetchStateShared(false).then(apply).catch(() => {});
+        const onChange = () => { fetchStateShared(true).then(apply).catch(() => {}); };
         if (typeof window !== 'undefined') window.addEventListener(CHANGED_EVENT, onChange);
         return () => { alive = false; if (typeof window !== 'undefined') window.removeEventListener(CHANGED_EVENT, onChange); };
       }, [sessionId]);
@@ -311,6 +331,16 @@ window.__ModuleLoader__.load({
       const s = String(sessionId || '');
       for (let i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) >>> 0;
       return (h % 2 === 0) ? 'girl' : 'boy';
+    }
+    function SessionRowIcon(props) {
+      const s = usePluginSettings();
+      const role = useRole(props.sessionId);
+      if (role === 'none') return null;
+      const t = pickT(props.t, s.language);
+      const L = roleLabels(t, s.theme);
+      const roleName = role === 'admiral' ? L.top : role === 'captain' ? L.mid : L.bottom;
+      const child = childOf(props.sessionId, s.familyChild);
+      return h('span', { className: 'sc-row-role', title: roleName, 'aria-label': roleName, style: { display: 'inline-flex', alignItems: 'center', marginRight: 2, opacity: role === 'executor' ? 0.85 : 1 } }, h(RoleIcon, { role, theme: s.theme, child, size: 14 }));
     }
     function toolRow(name) { return h('li', { key: name, className: 'sc-code' }, name); }
     const LANGUAGE_NAMES = { auto: 'Auto', en: 'English', ru: 'Русский', fr: 'Français', de: 'Deutsch', es: 'Español', pt: 'Português', it: 'Italiano', zh: '中文', ja: '日本語', ko: '한국어', hi: 'हिन्दी', ar: 'العربية', bn: 'বাংলা', ur: 'اردو', tr: 'Türkçe', vi: 'Tiếng Việt', fa: 'فارسی', id: 'Indonesia', ms: 'Melayu', th: 'ไทย', sw: 'Kiswahili', nl: 'Nederlands', pl: 'Polski', uk: 'Українська', cs: 'Čeština', sk: 'Slovenčina', hu: 'Magyar', ro: 'Română', bg: 'Български', el: 'Ελληνικά', he: 'עברית', sv: 'Svenska', nb: 'Norsk', da: 'Dansk', fi: 'Suomi' };
@@ -604,6 +634,11 @@ window.__ModuleLoader__.load({
           order: 10,
           label: () => tr(t, 'shareTitle', 'Share'),
         }, (props) => h(ShareButton, { t, text: true, ...props }))), 'session-captain: settings share');
+        ctx.effect(() => ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register({
+          name: 'sidebar.session.row.trailing',
+          id: 'session-captain-role',
+          order: 10,
+        }, (props) => h(SessionRowIcon, { t, ...props }))), 'session-captain: sidebar role');
       },
     };
   },
