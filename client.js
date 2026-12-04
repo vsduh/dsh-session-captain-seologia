@@ -106,6 +106,7 @@ window.__ModuleLoader__.load({
         cfg_loopThreshold: 'Порог зацикливания',
         cfg_maxApproachChanges: 'Макс. смен подхода',
         cfg_maxAttempts: 'Макс. попыток',
+        cfg_realtimePush: 'Живой обмен (толчок лидеру)', cfg_realtimePushThrottleSec: 'Интервал толчков (сек)',
       },
       en: {
         rolesTitle: 'Roles', settingsTitle: 'Settings', saveLabel: 'Save settings', loadingLabel: 'Loading…',
@@ -152,6 +153,7 @@ window.__ModuleLoader__.load({
         cfg_loopThreshold: 'Loop threshold',
         cfg_maxApproachChanges: 'Max approach changes',
         cfg_maxAttempts: 'Max attempts',
+        cfg_realtimePush: 'Realtime push', cfg_realtimePushThrottleSec: 'Push throttle (seconds)',
       },
       ja: {
         rolesTitle: '役割', settingsTitle: '設定', saveLabel: '設定を保存', loadingLabel: '読み込み中…',
@@ -178,6 +180,7 @@ window.__ModuleLoader__.load({
         cfg_loopThreshold: 'ループしきい値',
         cfg_maxApproachChanges: '最大アプローチ変更回数',
         cfg_maxAttempts: '最大試行回数',
+        cfg_realtimePush: 'リアルタイム通知', cfg_realtimePushThrottleSec: '通知間隔（秒）',
         cfg_language: '言語', cfg_hierarchyTheme: '階層テーマ',
         roleDirector: 'アドミラル — すべてのプロジェクトとキャプテンを指揮します。', directorTitle: 'アドミラル',
         roleAdviser: 'アドバイザー — 方向性を確認し、記憶を保ちます。', adviserTitle: 'アドバイザー',
@@ -421,6 +424,8 @@ window.__ModuleLoader__.load({
       { key: 'loopThreshold', label: 'Loop threshold', kind: 'number' },
       { key: 'maxApproachChanges', label: 'Max approach changes', kind: 'number' },
       { key: 'maxAttempts', label: 'Max attempts', kind: 'number' },
+      { key: 'realtimePush', label: 'Realtime push', kind: 'boolean' },
+      { key: 'realtimePushThrottleSec', label: 'Realtime push throttle (seconds)', kind: 'number' },
     ];
     function ConfigForm(props) {
       const t = props.t;

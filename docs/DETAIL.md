@@ -13,6 +13,7 @@ Author: Viacheslav D — [www.SEOlogia.pro](https://www.SEOlogia.pro)
 - **Time budgets** — separately for the Captain and for Executors, per attempt and per session.
 - **Loop avoidance** — a session that repeats the same tool calls or the same answer is nudged to change approach, then interrupted if it keeps looping.
 - **Attempt limits** — after a configured number of attempts a session must change approach.
+- **Realtime push** — when an Executor finishes a turn, its Captain is woken with a short note; when a Captain finishes, the Admiral is woken. Throttled by `realtimePushThrottleSec` (default 60s) and toggled by `realtimePush`, so leaders do not sit idle while subordinates work.
 - **Find or create** — `captain_delegate` / `director_delegate` search sessions that already worked on a topic and reuse them, or create a new, correctly named session.
 - **List sessions** — `captain_list_sessions` shows session ids, titles, live state, and project roles (filters: live only, unassigned only, exclude automated sessions).
 - **Progress** — `captain_progress` shows each member's last assistant text, last tool call, and idle time.

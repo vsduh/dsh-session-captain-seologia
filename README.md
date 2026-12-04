@@ -55,6 +55,7 @@ Per-project overrides are set through `captain_project_update` `settings`.
 - Project state and the Admiral designation are stored in a durable Cordis **storage domain** (`sessioncaptain`).
 - Control runs over live agents (`ctx.agents`): messaging via `agent.followup`, interruption via `agent.cancel`, and monitoring via `agent/status`.
 - Session reuse uses the host `sessionQuery` service (`searchSessions` + `readTitleSnapshots`); new sessions are created with `ctx.agents.create` and attached to the project's workspace.
+- **Realtime push**: on an Executor turn end the Captain is woken with a progress note, and on a Captain turn end the Admiral is woken (throttled by `realtimePushThrottleSec`, toggled by `realtimePush`).
 
 ## Settings GUI
 

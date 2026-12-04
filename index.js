@@ -31,6 +31,8 @@ const DEFAULTS = {
   hierarchyTheme: 'maritime',
   language: 'auto',
   familyChild: 'random',
+  realtimePush: true,
+  realtimePushThrottleSec: 60,
 }
 
 /** Selectable hierarchy themes (role labels are rendered in the client). */
@@ -296,6 +298,30 @@ export async function apply(ctx, config) {
     if (!agent) return { ok: false, reason: 'target session is not live — open it (or resume it) first' }
     try { agent.followup(relay(text)) } catch (error) { return { ok: false, reason: String(error) } }
     return { ok: true, sessionId }
+  }
+
+  const notifyThrottle = new Map() // target sessionId -> last push timestamp
+  function notifyUp(sessionId) {
+    if (!cfg.realtimePush) return
+    const role = roleOf(sessionId)
+    let target = null
+    let label = ''
+    if (role === 'executor') {
+      const owned = state.memberProjects.get(sessionId)
+      if (owned && owned.size > 0) {
+        const p = projects.get([...owned][0])
+        target = p?.captainSessionId ?? null
+        label = 'Executor finished a turn'
+      }
+    } else if (role === 'captain') {
+      target = state.directorSessionId ?? null
+      label = 'Captain finished a turn'
+    }
+    if (!target || target === sessionId) return
+    const now = Date.now()
+    if (now - (notifyThrottle.get(target) ?? 0) < (cfg.realtimePushThrottleSec ?? 60) * 1000) return
+    notifyThrottle.set(target, now)
+    deliver(target, `${label}: ${sessionId}. Pull the latest progress with captain_progress / director_report, then act.`)
   }
 
   function interrupt(sessionId, reason) {
@@ -1482,6 +1508,7 @@ export async function apply(ctx, config) {
       }, budget.attemptMs + 45000)
       state.timers.set(id, { attempt, hard, startedAt })
     } else if (status === 'idle') {
+      notifyUp(id)
       const t = state.timers.get(id)
       if (t) { t.attempt(); t.hard(); state.timers.delete(id) }
       const s = state.attemptStart.get(id)
