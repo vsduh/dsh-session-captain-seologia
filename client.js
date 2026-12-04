@@ -43,6 +43,9 @@ window.__ModuleLoader__.load({
 .sc-btn:disabled { opacity:.55; cursor:default; }
 .sc-btn-icon { padding:4px 8px; font-size:15px; line-height:1; background:transparent; border-color:transparent; color:var(--dsw-alias-label-secondary); border-radius:8px; border-width:1px; border-style:solid; }
 .sc-btn-icon:hover { background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); }
+.sc-menu-item { display:flex; align-items:center; gap:8px; width:100%; padding:6px 8px; border:0; background:transparent; color:inherit; font:inherit; font-size:13px; text-align:left; border-radius:6px; cursor:pointer; }
+.sc-menu-item:hover { background:var(--dsw-alias-bg-layer-2); }
+.sc-menu-icon { display:inline-flex; align-items:center; justify-content:center; width:16px; color:var(--dsw-alias-label-secondary); }
 .sc-actions { display:flex; align-items:center; gap:10px; }
 .sc-notice { margin:0; font-size:12px; color:var(--dsw-alias-state-success-primary); }
 .sc-error { margin:0; font-size:12px; color:var(--dsw-alias-state-error-primary); }
@@ -340,6 +343,29 @@ window.__ModuleLoader__.load({
       const roleName = role === 'admiral' ? L.top : role === 'captain' ? L.mid : L.bottom;
       const child = childOf(props.sessionId, s.familyChild);
       return h('span', { className: 'sc-row-role', title: roleName, 'aria-label': roleName, style: { display: 'inline-flex', alignItems: 'center', marginRight: 2, opacity: role === 'executor' ? 0.85 : 1 } }, h(RoleIcon, { role, theme: s.theme, child, size: 14 }));
+    }
+    function SessionMenuRole(props) {
+      const [open, setOpen] = React.useState(false);
+      const s = usePluginSettings();
+      const t = pickT(props.t, s.language);
+      const role = useRole(props.sessionId);
+      const child = childOf(props.sessionId, s.familyChild);
+      const L = roleLabels(t, s.theme);
+      const roleName = role === 'admiral' ? L.top : role === 'captain' ? L.mid : role === 'executor' ? L.bottom : tr(t, 'notInProject', 'Not in a project');
+      const dialog = open
+        ? h('div', { className: 'sc-overlay', onClick: () => setOpen(false) },
+            h('div', { role: 'dialog', 'aria-modal': 'true', className: 'sc-modal', onClick: e => e.stopPropagation() },
+              h('div', { className: 'sc-modal-head' },
+                h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')),
+                h('button', { type: 'button', className: 'sc-btn-icon', onClick: () => setOpen(false), 'aria-label': 'Close' }, '✕')),
+              h('div', { className: 'sc-modal-body' }, h(CaptainPanel, { t, sessionId: props.sessionId, role, theme: s.theme, child }))))
+        : null;
+      const mounted = dialog && createPortal && typeof document !== 'undefined' ? createPortal(dialog, document.body) : dialog;
+      return h('span', null,
+        h('button', { role: 'menuitem', type: 'button', className: 'sc-menu-item', onClick: () => setOpen(true) },
+          h('span', { className: 'sc-menu-icon' }, h(RoleIcon, { role, theme: s.theme, child, size: 14 })),
+          h('span', null, tr(t, 'roleTitle', 'Role') + ': ' + roleName)),
+        mounted);
     }
     function toolRow(name) { return h('li', { key: name, className: 'sc-code' }, name); }
     const LANGUAGE_NAMES = { auto: 'Auto', en: 'English', ru: 'Русский', fr: 'Français', de: 'Deutsch', es: 'Español', pt: 'Português', it: 'Italiano', zh: '中文', ja: '日本語', ko: '한국어', hi: 'हिन्दी', ar: 'العربية', bn: 'বাংলা', ur: 'اردو', tr: 'Türkçe', vi: 'Tiếng Việt', fa: 'فارسی', id: 'Indonesia', ms: 'Melayu', th: 'ไทย', sw: 'Kiswahili', nl: 'Nederlands', pl: 'Polski', uk: 'Українська', cs: 'Čeština', sk: 'Slovenčina', hu: 'Magyar', ro: 'Română', bg: 'Български', el: 'Ελληνικά', he: 'עברית', sv: 'Svenska', nb: 'Norsk', da: 'Dansk', fi: 'Suomi' };
@@ -648,6 +674,11 @@ window.__ModuleLoader__.load({
           id: 'session-captain-role',
           order: 10,
         }, (props) => h(SessionRowIcon, { t, ...props }))), 'session-captain: sidebar role');
+        ctx.effect(() => ctx.slots.inject('sidebar.workspaces.session.menu.item', () => ctx.slots.register({
+          name: 'sidebar.workspaces.session.menu.item',
+          id: 'session-captain-role',
+          order: 10,
+        }, (props) => h(SessionMenuRole, { t, ...props }))), 'session-captain: session menu role');
       },
     };
   },
