@@ -161,7 +161,6 @@ export async function apply(ctx, config) {
     domain,
     projects,
     directorSessionId: domain.global.get().directorSessionId,
-    adviserSessionIds: [...(domain.global.get().adviserSessionIds ?? [])],
     adviserGlobal: new Set(domain.global.get().adviserSessionIds ?? []),
     adviserProjects: new Map(), // sessionId -> Set<projectId>
     memos: [...(domain.global.get().memos ?? [])],
@@ -182,7 +181,7 @@ export async function apply(ctx, config) {
   function rebuildIndex() {
     state.captainProjects = new Map()
     state.memberProjects = new Map()
-    state.adviserGlobal = new Set(state.adviserSessionIds)
+    state.adviserGlobal = new Set(adviserIds())
     state.adviserProjects = new Map()
     for (const [id, p] of projects.entries()) {
       const set = state.captainProjects.get(p.captainSessionId) ?? new Set()
@@ -201,6 +200,10 @@ export async function apply(ctx, config) {
     }
   }
   rebuildIndex()
+
+  function adviserIds() {
+    return [...(domain.global.get().adviserSessionIds ?? [])]
+  }
 
   function roleOf(sessionId) {
     if (sessionId === undefined) return 'none'
@@ -621,16 +624,17 @@ export async function apply(ctx, config) {
         await projects.put(p.id, { ...p, adviserSessionIds: [...(p.adviserSessionIds ?? []), sessionId], updatedAt: new Date().toISOString() })
       }
     } else {
-      if (!state.adviserSessionIds.includes(sessionId)) state.adviserSessionIds.push(sessionId)
-      await domain.global.set({ ...domain.global.get(), adviserSessionIds: state.adviserSessionIds })
+      const ids = adviserIds()
+      if (!ids.includes(sessionId)) ids.push(sessionId)
+      await domain.global.set({ ...domain.global.get(), adviserSessionIds: ids })
     }
     rebuildIndex()
     return { ok: true, sessionId, scope: scope === 'project' ? projectId : 'global' }
   }
 
   async function clearAdviser(sessionId) {
-    state.adviserSessionIds = state.adviserSessionIds.filter(id => id !== sessionId)
-    await domain.global.set({ ...domain.global.get(), adviserSessionIds: state.adviserSessionIds })
+    const ids = adviserIds().filter(id => id !== sessionId)
+    await domain.global.set({ ...domain.global.get(), adviserSessionIds: ids })
     for (const [id, p] of projects.entries()) {
       if ((p.adviserSessionIds ?? []).includes(sessionId)) {
         await projects.put(id, { ...p, adviserSessionIds: (p.adviserSessionIds ?? []).filter(x => x !== sessionId), updatedAt: new Date().toISOString() })
@@ -694,7 +698,7 @@ export async function apply(ctx, config) {
       const byCwd = (cwd) => summary.filter(p => p.cwd === cwd).map(p => ({ id: p.id, name: p.name, captainSessionId: p.captainSessionId, memberCount: Math.max(0, p.members.length - 1) }))
       const workspaces = workspaceList.map(ws => ({ id: ws.id, title: ws.title, path: ws.path, sessionCount: (ws.sessionIds ?? []).length, projects: byCwd(ws.path) }))
       const advisers = [
-        ...state.adviserSessionIds.map(id => ({ sessionId: id, scope: 'global' })),
+        ...adviserIds().map(id => ({ sessionId: id, scope: 'global' })),
         ...[...projects.entries()].flatMap(([id, p]) => (p.adviserSessionIds ?? []).map(a => ({ sessionId: a, scope: id }))),
       ]
       return { ok: true, readOnly: true, advisers, workspaceCount: workspaces.length, workspaces, projectCount: summary.length, projects: summary, openMemos: state.memos.filter(m => m.status === 'open') }
@@ -809,7 +813,7 @@ export async function apply(ctx, config) {
       if (roleOf(caller.id) !== 'director') throw new Error('only the Admiral may ask the adviser')
       const question = String(args.question ?? '').trim()
       if (!question) throw new Error('question is required')
-      const targets = args.project_id ? [...(projects.get(args.project_id)?.adviserSessionIds ?? [])] : [...state.adviserSessionIds]
+      const targets = args.project_id ? [...(projects.get(args.project_id)?.adviserSessionIds ?? [])] : adviserIds()
       if (targets.length === 0) return { ok: false, reason: 'no adviser is designated' }
       const delivered = targets.slice(0, 2).map(id => deliver(id, `[Admiral question] ${question}`))
       return { ok: true, delivered }
@@ -1318,7 +1322,7 @@ export async function apply(ctx, config) {
           ok: true,
           director: state.directorSessionId ?? null,
           advisers: [
-            ...state.adviserSessionIds.map(id => ({ sessionId: id, scope: 'global' })),
+            ...adviserIds().map(id => ({ sessionId: id, scope: 'global' })),
             ...[...projects.entries()].flatMap(([id, p]) => (p.adviserSessionIds ?? []).map(a => ({ sessionId: a, scope: id }))),
           ],
           projects: [...projects.entries()].map(([id, p]) => ({ id, name: p.name, captainSessionId: p.captainSessionId, memberSessionIds: p.memberSessionIds ?? [] })),
