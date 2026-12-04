@@ -693,7 +693,11 @@ export async function apply(ctx, config) {
       }))
       const byCwd = (cwd) => summary.filter(p => p.cwd === cwd).map(p => ({ id: p.id, name: p.name, captainSessionId: p.captainSessionId, memberCount: Math.max(0, p.members.length - 1) }))
       const workspaces = workspaceList.map(ws => ({ id: ws.id, title: ws.title, path: ws.path, sessionCount: (ws.sessionIds ?? []).length, projects: byCwd(ws.path) }))
-      return { ok: true, readOnly: true, workspaceCount: workspaces.length, workspaces, projectCount: summary.length, projects: summary, openMemos: state.memos.filter(m => m.status === 'open') }
+      const advisers = [
+        ...state.adviserSessionIds.map(id => ({ sessionId: id, scope: 'global' })),
+        ...[...projects.entries()].flatMap(([id, p]) => (p.adviserSessionIds ?? []).map(a => ({ sessionId: a, scope: id }))),
+      ]
+      return { ok: true, readOnly: true, advisers, workspaceCount: workspaces.length, workspaces, projectCount: summary.length, projects: summary, openMemos: state.memos.filter(m => m.status === 'open') }
     },
   )
 
@@ -712,8 +716,10 @@ export async function apply(ctx, config) {
     } },
     async (args, exec) => {
       const caller = requireAgent(exec, 'adviser_memo')
-      if (roleOf(caller.id) !== 'adviser') throw new Error('only an adviser may use memos')
+      const callerRole = roleOf(caller.id)
       const action = args.action ?? 'list'
+      if (callerRole !== 'adviser' && callerRole !== 'director') throw new Error('only an adviser or the Admiral may use memos')
+      if (action === 'add' && callerRole !== 'adviser') throw new Error('only an adviser may add memos')
       if (action === 'add') {
         const kind = args.kind ?? 'warning'
         const title = String(args.title ?? '').trim()
@@ -1436,25 +1442,6 @@ export async function apply(ctx, config) {
       },
     }))
 
-    ctx.effect(() => webServer.register({
-      kind: 'exact',
-      path: '/session-captain/adviser',
-      handler: async (req, res) => {
-        if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
-        if (req.method !== 'POST') { sendJson(res, 405, { ok: false, reason: 'method not allowed' }); return }
-        let parsed
-        try { parsed = JSON.parse((await readBody(req)) || '{}') } catch { sendJson(res, 400, { ok: false, reason: 'invalid json' }); return }
-        const sessionId = parsed?.sessionId
-        if (!sessionId || typeof sessionId !== 'string') { sendJson(res, 400, { ok: false, reason: 'sessionId is required' }); return }
-        const action = parsed?.action || 'set'
-        try {
-          if (action === 'clear') { sendJson(res, 200, await clearAdviser(sessionId)); return }
-          if (action !== 'set') { sendJson(res, 400, { ok: false, reason: 'action must be set or clear' }); return }
-          const scope = parsed?.scope === 'project' ? 'project' : 'global'
-          sendJson(res, 200, await setAdviser(sessionId, scope, parsed?.projectId))
-        } catch (err) { sendJson(res, 400, { ok: false, reason: String(err?.message ?? err) }) }
-      },
-    }))
   }
 
   ctx.systemPrompt.section({
