@@ -464,6 +464,16 @@ window.__ModuleLoader__.load({
             } else { setStage('error'); setMessage((data && data.reason) || 'failed'); }
           }).catch(err => { setStage('error'); setMessage(String(err)); });
       }
+      function checkCaptain() {
+        if (!sessionId) { makeCaptain(); return; }
+        setStage('saving');
+        fetch('/session-captain/captain', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId, dryRun: true }) })
+          .then(r => r.json()).then(data => {
+            if (!data || !data.ok) { setStage('error'); setMessage((data && data.reason) || 'failed'); return; }
+            if (data.hasCaptain && data.captainSessionId && data.captainSessionId !== sessionId) { setStage('confirm'); return; }
+            makeCaptain();
+          }).catch(err => { setStage('error'); setMessage(String(err)); });
+      }
       if (stage === 'saving') return h('p', { className: 'sc-fade' }, tr(t, 'loadingLabel', 'Loading…'));
       if (stage === 'done') return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')), h('p', { className: 'sc-notice' }, message || tr(t, 'captainDone', 'Done')));
       if (stage === 'error') return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')), h('p', { className: 'sc-error' }, String(message)), h('button', { type: 'button', className: 'sc-btn', onClick: () => setStage('idle') }, tr(t, 'cancel', 'Cancel')));
@@ -478,12 +488,12 @@ window.__ModuleLoader__.load({
       const buttons = [];
       if (role === 'none') {
         buttons.push(h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: () => memberCall('add') }, tr(t, 'addToProject', 'Add to project')));
-        buttons.push(h('button', { type: 'button', className: 'sc-btn', onClick: () => setStage('confirm') }, tr(t, 'makeCaptain', 'Make this session the Captain')));
+        buttons.push(h('button', { type: 'button', className: 'sc-btn', onClick: checkCaptain }, tr(t, 'makeCaptain', 'Make this session the Captain')));
       } else if (role === 'executor') {
-        buttons.push(h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: () => setStage('confirm') }, tr(t, 'makeCaptain', 'Make this session the Captain')));
+        buttons.push(h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: checkCaptain }, tr(t, 'makeCaptain', 'Make this session the Captain')));
         buttons.push(h('button', { type: 'button', className: 'sc-btn', onClick: () => memberCall('remove') }, tr(t, 'removeFromProject', 'Remove from project')));
       } else if (role === 'captain' || role === 'admiral') {
-        buttons.push(h('button', { type: 'button', className: 'sc-btn', onClick: () => setStage('confirm') }, tr(t, 'makeCaptain', 'Make this session the Captain')));
+        buttons.push(h('button', { type: 'button', className: 'sc-btn', onClick: checkCaptain }, tr(t, 'makeCaptain', 'Make this session the Captain')));
       }
       const admiralBtn = role === 'admiral'
         ? h('button', { type: 'button', className: 'sc-btn', onClick: () => admiralCall('clear') }, tr(t, 'clearAdmiral', 'Clear the Admiral'))
