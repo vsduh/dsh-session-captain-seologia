@@ -47,6 +47,7 @@ const isStr = v => (typeof v === 'string' && v.length > 0) ? OK : 'must be a non
 const isStrArray = v => (Array.isArray(v) && v.every(x => typeof x === 'string')) ? OK : 'must be an array of strings'
 const isNum = v => (typeof v === 'number' && Number.isFinite(v)) ? OK : 'must be a finite number'
 const isBool = v => (typeof v === 'boolean') ? OK : 'must be a boolean'
+const isAnyArray = v => Array.isArray(v) ? OK : 'must be an array'
 const opt = check => v => (v === undefined) ? OK : check(v)
 
 function objValidator(shape) {
@@ -84,6 +85,7 @@ const projectSchema = makeSchema(objValidator({
   cwd: opt(isStr),
   captainSessionId: isStr,
   memberSessionIds: opt(isStrArray),
+  adviserSessionIds: opt(isStrArray),
   settings: opt(objValidator({
     captainAttemptBudgetMinutes: isNum,
     executorAttemptBudgetMinutes: isNum,
@@ -98,7 +100,12 @@ const projectSchema = makeSchema(objValidator({
   updatedAt: isStr,
 }))
 
-const directorSchema = makeSchema(objValidator({ directorSessionId: opt(isStr) }))
+const directorSchema = makeSchema(objValidator({
+  directorSessionId: opt(isStr),
+  adviserSessionIds: opt(isStrArray),
+  memos: opt(isAnyArray),
+  decisions: opt(isAnyArray),
+}))
 
 const domainSpec = {
   name: 'sessioncaptain',
@@ -154,6 +161,12 @@ export async function apply(ctx, config) {
     domain,
     projects,
     directorSessionId: domain.global.get().directorSessionId,
+    adviserSessionIds: [...(domain.global.get().adviserSessionIds ?? [])],
+    adviserGlobal: new Set(domain.global.get().adviserSessionIds ?? []),
+    adviserProjects: new Map(), // sessionId -> Set<projectId>
+    memos: [...(domain.global.get().memos ?? [])],
+    decisions: [...(domain.global.get().decisions ?? [])],
+    lastUnsolicitedAt: new Map(), // sessionId -> timestamp
     captainProjects: new Map(), // sessionId -> Set<projectId>
     memberProjects: new Map(), // sessionId -> Set<projectId>
     loopChains: new WeakMap(), // agent -> { key, count }
@@ -169,6 +182,8 @@ export async function apply(ctx, config) {
   function rebuildIndex() {
     state.captainProjects = new Map()
     state.memberProjects = new Map()
+    state.adviserGlobal = new Set(state.adviserSessionIds)
+    state.adviserProjects = new Map()
     for (const [id, p] of projects.entries()) {
       const set = state.captainProjects.get(p.captainSessionId) ?? new Set()
       set.add(id)
@@ -178,6 +193,11 @@ export async function apply(ctx, config) {
         owned.add(id)
         state.memberProjects.set(m, owned)
       }
+      for (const a of p.adviserSessionIds ?? []) {
+        const owned = state.adviserProjects.get(a) ?? new Set()
+        owned.add(id)
+        state.adviserProjects.set(a, owned)
+      }
     }
   }
   rebuildIndex()
@@ -185,9 +205,18 @@ export async function apply(ctx, config) {
   function roleOf(sessionId) {
     if (sessionId === undefined) return 'none'
     if (state.directorSessionId !== undefined && sessionId === state.directorSessionId) return 'director'
+    if (state.adviserGlobal.has(sessionId)) return 'adviser'
     if (state.captainProjects.has(sessionId)) return 'captain'
+    if (state.adviserProjects.has(sessionId)) return 'adviser'
     if (state.memberProjects.has(sessionId) && state.memberProjects.get(sessionId).size > 0) return 'executor'
     return 'none'
+  }
+
+  function adviserScopeOf(sessionId) {
+    if (state.adviserGlobal.has(sessionId)) return 'global'
+    const owned = state.adviserProjects.get(sessionId)
+    if (owned && owned.size > 0) return [...owned][0]
+    return null
   }
 
   const liveAgent = sessionId => ctx.agents.get(sessionId)
@@ -243,7 +272,7 @@ export async function apply(ctx, config) {
         sessionMs: (cfg.executorSessionBudgetMinutes ?? 120) * 60000,
       }
     }
-    if (role === 'captain' || role === 'director') {
+    if (role === 'captain' || role === 'director' || role === 'adviser') {
       return {
         attemptMs: (cfg.captainAttemptBudgetMinutes ?? 20) * 60000,
         sessionMs: (cfg.captainSessionBudgetMinutes ?? 240) * 60000,
@@ -394,12 +423,24 @@ export async function apply(ctx, config) {
     const role = roleOf(agent?.id)
     return role === 'captain' || role === 'director'
   }
+  const whenCaptainOrAdviser = ({ agent }) => {
+    const role = roleOf(agent?.id)
+    return role === 'captain' || role === 'director' || role === 'adviser'
+  }
   const whenExecutor = ({ agent }) => roleOf(agent?.id) === 'executor'
+  const whenExecutorOrAdviser = ({ agent }) => {
+    const role = roleOf(agent?.id)
+    return role === 'executor' || role === 'adviser'
+  }
   const whenDirector = ({ agent }) => roleOf(agent?.id) === 'director'
 
   function requireAgent(exec, name) {
     if (!exec.agent) throw new Error(`${name} requires a calling agent`)
     return exec.agent
+  }
+
+  function requireNotAdviser(caller, name) {
+    if (roleOf(caller.id) === 'adviser') throw new Error(`${name} is not available to an adviser — the adviser role is read-only`)
   }
 
   // ---- management (always available) ----
@@ -432,6 +473,7 @@ export async function apply(ctx, config) {
     }, required: [] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_project_create')
+      requireNotAdviser(caller, 'captain_project_create')
       requireMode(caller, 'workspace-write')
       const captain = args.captain_session_id ?? caller.id
       const cwd = args.cwd ?? caller.session.header.cwd
@@ -494,6 +536,7 @@ export async function apply(ctx, config) {
     }, required: ['project_id'] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_project_update')
+      requireNotAdviser(caller, 'captain_project_update')
       requireMode(caller, 'workspace-write')
       const current = projects.get(args.project_id)
       if (!current) throw new Error(`project "${args.project_id}" not found`)
@@ -531,6 +574,7 @@ export async function apply(ctx, config) {
     { type: 'object', properties: { project_id: { type: 'string' } }, required: ['project_id'] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_project_delete')
+      requireNotAdviser(caller, 'captain_project_delete')
       requireMode(caller, 'danger-full-access')
       if (!(await approveCritical(exec, 'captain_project_delete', 'delete an orchestration project'))) {
         return { ok: false, denied: true, reason: 'project deletion requires approval and was not allowed' }
@@ -558,6 +602,211 @@ export async function apply(ctx, config) {
       await domain.global.set(next)
       state.directorSessionId = next.directorSessionId
       return { ok: true, directorSessionId: next.directorSessionId ?? null }
+    },
+  )
+
+  async function setAdviser(sessionId, scope, projectId) {
+    if (sessionId === state.directorSessionId) throw new Error('the Admiral cannot also be an adviser')
+    if (state.captainProjects.has(sessionId)) throw new Error('the session is a Captain; demote it first (a Captain cannot also be an adviser)')
+    for (const [id, p] of projects.entries()) {
+      if ((p.memberSessionIds ?? []).includes(sessionId)) {
+        await projects.put(id, { ...p, memberSessionIds: (p.memberSessionIds ?? []).filter(x => x !== sessionId), updatedAt: new Date().toISOString() })
+      }
+    }
+    if (scope === 'project') {
+      if (!projectId) throw new Error('project_id is required for a project adviser')
+      const p = projects.get(projectId)
+      if (!p) throw new Error(`project "${projectId}" not found`)
+      if (!(p.adviserSessionIds ?? []).includes(sessionId)) {
+        await projects.put(p.id, { ...p, adviserSessionIds: [...(p.adviserSessionIds ?? []), sessionId], updatedAt: new Date().toISOString() })
+      }
+    } else {
+      if (!state.adviserSessionIds.includes(sessionId)) state.adviserSessionIds.push(sessionId)
+      await domain.global.set({ ...domain.global.get(), adviserSessionIds: state.adviserSessionIds })
+    }
+    rebuildIndex()
+    return { ok: true, sessionId, scope: scope === 'project' ? projectId : 'global' }
+  }
+
+  async function clearAdviser(sessionId) {
+    state.adviserSessionIds = state.adviserSessionIds.filter(id => id !== sessionId)
+    await domain.global.set({ ...domain.global.get(), adviserSessionIds: state.adviserSessionIds })
+    for (const [id, p] of projects.entries()) {
+      if ((p.adviserSessionIds ?? []).includes(sessionId)) {
+        await projects.put(id, { ...p, adviserSessionIds: (p.adviserSessionIds ?? []).filter(x => x !== sessionId), updatedAt: new Date().toISOString() })
+      }
+    }
+    rebuildIndex()
+    return { ok: true, sessionId, cleared: true }
+  }
+
+  registerTool(
+    'captain_set_adviser',
+    'Designate or clear an Adviser (read-only keeper of direction). scope=global designates a workspace-wide adviser; scope=project requires project_id. The session is removed from project membership, and a Captain cannot become an adviser.',
+    { type: 'object', properties: {
+      session_id: { type: 'string' },
+      scope: { type: 'string', enum: ['global', 'project'] },
+      project_id: { type: 'string' },
+      action: { type: 'string', enum: ['set', 'clear'], description: 'Defaults to set.' },
+    }, required: ['session_id'] },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'captain_set_adviser')
+      requireMode(caller, 'workspace-write')
+      if (roleOf(caller.id) !== 'director') throw new Error('only the Admiral may designate advisers')
+      if ((args.action ?? 'set') === 'clear') return clearAdviser(args.session_id)
+      return setAdviser(args.session_id, args.scope === 'project' ? 'project' : 'global', args.project_id)
+    },
+  )
+
+  registerTool(
+    'adviser_overview',
+    'Read-only snapshot of every harness workspace and project: projects, Captains, members, live/running, attempts, and open adviser memos. The adviser never changes state.',
+    { type: 'object', properties: { limit: { type: 'integer', description: 'Max members per project, 1..50; defaults to 20.' } } },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'adviser_overview')
+      const role = roleOf(caller.id)
+      if (role !== 'adviser' && role !== 'director') throw new Error('only an adviser or the Admiral may read the overview')
+      const limit = Math.max(1, Math.min(50, args.limit ?? 20))
+      const registry = ctx.get('workspaceRegistry')
+      const workspaceList = registry ? registry.list() : []
+      const allIds = []
+      for (const [, p] of projects.entries()) allIds.push(p.captainSessionId, ...(p.memberSessionIds ?? []), ...(p.adviserSessionIds ?? []))
+      const titleById = await readTitles([...new Set(allIds)])
+      const summary = [...projects.entries()].map(([, p]) => ({
+        id: p.id,
+        name: p.name,
+        cwd: p.cwd ?? null,
+        captainSessionId: p.captainSessionId,
+        members: [p.captainSessionId, ...(p.memberSessionIds ?? [])].slice(0, limit).map(id => {
+          const agent = liveAgent(id)
+          return {
+            sessionId: id,
+            title: titleById.get(id) ?? null,
+            role: id === p.captainSessionId ? 'captain' : 'executor',
+            live: !!agent,
+            running: agent ? agent.status === 'running' : false,
+            attempts: state.attempts.get(id) ?? 0,
+            approachChanges: state.approachChanges.get(id) ?? 0,
+          }
+        }),
+        advisers: (p.adviserSessionIds ?? []).map(id => ({ sessionId: id, title: titleById.get(id) ?? null })),
+      }))
+      const byCwd = (cwd) => summary.filter(p => p.cwd === cwd).map(p => ({ id: p.id, name: p.name, captainSessionId: p.captainSessionId, memberCount: Math.max(0, p.members.length - 1) }))
+      const workspaces = workspaceList.map(ws => ({ id: ws.id, title: ws.title, path: ws.path, sessionCount: (ws.sessionIds ?? []).length, projects: byCwd(ws.path) }))
+      return { ok: true, readOnly: true, workspaceCount: workspaces.length, workspaces, projectCount: summary.length, projects: summary, openMemos: state.memos.filter(m => m.status === 'open') }
+    },
+  )
+
+  registerTool(
+    'adviser_memo',
+    'Adviser memo channel: add a warning/question/answer/drift memo, list memos, or close one. A global adviser notifies the Admiral; a project adviser notifies the project Captain. Unsolicited warning/drift memos are limited to one per 6 hours per adviser.',
+    { type: 'object', properties: {
+      action: { type: 'string', enum: ['add', 'list', 'close'], description: 'Defaults to list.' },
+      kind: { type: 'string', enum: ['warning', 'question', 'answer', 'drift'] },
+      title: { type: 'string' },
+      body: { type: 'string' },
+      project_id: { type: 'string' },
+      status: { type: 'string', enum: ['open', 'all'] },
+      limit: { type: 'integer' },
+      id: { type: 'string' },
+    } },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'adviser_memo')
+      if (roleOf(caller.id) !== 'adviser') throw new Error('only an adviser may use memos')
+      const action = args.action ?? 'list'
+      if (action === 'add') {
+        const kind = args.kind ?? 'warning'
+        const title = String(args.title ?? '').trim()
+        const body = String(args.body ?? '').trim()
+        if (!title) throw new Error('title is required')
+        if (kind === 'warning' || kind === 'drift') {
+          const now = Date.now()
+          const last = state.lastUnsolicitedAt.get(caller.id) ?? 0
+          if (now - last < 6 * 3600 * 1000) return { ok: false, reason: 'one unsolicited memo (warning/drift) per 6 hours; send a question or wait' }
+          state.lastUnsolicitedAt.set(caller.id, now)
+        }
+        const id = `memo-${randomUUID()}`
+        const scope = adviserScopeOf(caller.id)
+        const memo = { id, at: new Date().toISOString(), sessionId: caller.id, scope, kind, title, body: body.slice(0, 4000), projectId: args.project_id ?? (scope && scope !== 'global' ? scope : null), status: 'open' }
+        state.memos.push(memo)
+        await domain.global.set({ ...domain.global.get(), memos: state.memos })
+        let recipient = null
+        if (scope === 'global') recipient = state.directorSessionId ?? null
+        else if (scope) { const p = projects.get(scope); recipient = p?.captainSessionId ?? null }
+        const delivered = recipient ? deliver(recipient, `[Adviser] ${kind}: ${title}\n\n${body}`) : { ok: false, reason: 'no recipient' }
+        return { ok: true, id, delivered }
+      }
+      if (action === 'close') {
+        const memo = state.memos.find(m => m.id === args.id)
+        if (!memo) throw new Error('memo not found')
+        memo.status = 'closed'
+        memo.closedAt = new Date().toISOString()
+        await domain.global.set({ ...domain.global.get(), memos: state.memos })
+        return { ok: true, id: memo.id, status: memo.status }
+      }
+      const status = args.status === 'all' ? null : 'open'
+      const limit = Math.max(1, Math.min(100, args.limit ?? 20))
+      const list = state.memos.filter(m => !status || m.status === status).slice(-limit).reverse()
+      return { ok: true, memos: list }
+    },
+  )
+
+  registerTool(
+    'adviser_decisions',
+    'Direction memory: add/list/update decision records (title, decision, rationale, owner, reviewAt, status). Stored in the plugin, never in the project repository.',
+    { type: 'object', properties: {
+      action: { type: 'string', enum: ['add', 'list', 'update'], description: 'Defaults to list.' },
+      id: { type: 'string' },
+      title: { type: 'string' },
+      decision: { type: 'string' },
+      rationale: { type: 'string' },
+      owner: { type: 'string' },
+      project_id: { type: 'string' },
+      reviewAt: { type: 'string' },
+      status: { type: 'string', enum: ['active', 'superseded'] },
+      limit: { type: 'integer' },
+    } },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'adviser_decisions')
+      const role = roleOf(caller.id)
+      if (role !== 'adviser' && role !== 'director') throw new Error('only an adviser or the Admiral may use the decision log')
+      const action = args.action ?? 'list'
+      if (action === 'add') {
+        const title = String(args.title ?? '').trim()
+        const decision = String(args.decision ?? '').trim()
+        if (!title || !decision) throw new Error('title and decision are required')
+        const id = `decision-${randomUUID()}`
+        const rec = { id, at: new Date().toISOString(), projectId: args.project_id ?? null, title, decision, rationale: String(args.rationale ?? ''), owner: String(args.owner ?? ''), reviewAt: args.reviewAt ?? null, status: 'active' }
+        state.decisions.push(rec)
+        await domain.global.set({ ...domain.global.get(), decisions: state.decisions })
+        return { ok: true, decision: rec }
+      }
+      if (action === 'update') {
+        const rec = state.decisions.find(d => d.id === args.id)
+        if (!rec) throw new Error('decision not found')
+        if (args.status) rec.status = args.status
+        if (args.reviewAt !== undefined) rec.reviewAt = args.reviewAt
+        await domain.global.set({ ...domain.global.get(), decisions: state.decisions })
+        return { ok: true, decision: rec }
+      }
+      const limit = Math.max(1, Math.min(100, args.limit ?? 20))
+      return { ok: true, decisions: state.decisions.slice(-limit).reverse() }
+    },
+  )
+
+  registerTool(
+    'adviser_ask',
+    'Adviser (Admiral only): deliver a question to the adviser session(s) and start their turn; the adviser answers with adviser_memo kind=answer.',
+    { type: 'object', properties: { question: { type: 'string' }, project_id: { type: 'string' } }, required: ['question'] },
+    async (args, exec) => {
+      const caller = requireAgent(exec, 'adviser_ask')
+      if (roleOf(caller.id) !== 'director') throw new Error('only the Admiral may ask the adviser')
+      const question = String(args.question ?? '').trim()
+      if (!question) throw new Error('question is required')
+      const targets = args.project_id ? [...(projects.get(args.project_id)?.adviserSessionIds ?? [])] : [...state.adviserSessionIds]
+      if (targets.length === 0) return { ok: false, reason: 'no adviser is designated' }
+      const delivered = targets.slice(0, 2).map(id => deliver(id, `[Admiral question] ${question}`))
+      return { ok: true, delivered }
     },
   )
 
@@ -608,6 +857,7 @@ export async function apply(ctx, config) {
     } },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_config')
+      requireNotAdviser(caller, 'captain_config')
       requireMode(caller, 'workspace-write')
       if (args.settings === undefined) return { ok: true, settings: { ...cfg } }
       const editor = ctx.get('configEditor')
@@ -740,6 +990,7 @@ export async function apply(ctx, config) {
     }, required: ['project_id', 'target_session_id', 'text'] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_message')
+      requireNotAdviser(caller, 'captain_message')
       requireMode(caller, 'workspace-write')
       const p = projects.get(args.project_id)
       if (!p) throw new Error(`project "${args.project_id}" not found`)
@@ -757,7 +1008,7 @@ export async function apply(ctx, config) {
       if (!inProject && roleOf(caller.id) !== 'director') throw new Error('target session is not a member of this project')
       return deliver(args.target_session_id, `[Captain] ${args.text}`)
     },
-    whenCaptain,
+    whenCaptainOrAdviser,
   )
 
   registerTool(
@@ -769,6 +1020,7 @@ export async function apply(ctx, config) {
     }, required: ['target_session_id'] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_interrupt')
+      requireNotAdviser(caller, 'captain_interrupt')
       requireMode(caller, 'danger-full-access')
       if (!(await approveCritical(exec, 'captain_interrupt', 'interrupt (stop) another session'))) {
         return { ok: false, denied: true, reason: 'interrupting a session requires approval and was not allowed' }
@@ -785,7 +1037,7 @@ export async function apply(ctx, config) {
       }
       return interrupt(args.target_session_id, args.reason)
     },
-    whenCaptain,
+    whenCaptainOrAdviser,
   )
 
   registerTool(
@@ -799,6 +1051,7 @@ export async function apply(ctx, config) {
     }, required: ['target_session_id', 'instruction'] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_redirect')
+      requireNotAdviser(caller, 'captain_redirect')
       requireMode(caller, 'danger-full-access')
       if (!(await approveCritical(exec, 'captain_redirect', 'interrupt and redirect another session'))) {
         return { ok: false, denied: true, reason: 'redirecting a session requires approval and was not allowed' }
@@ -817,7 +1070,7 @@ export async function apply(ctx, config) {
       }
       return redirect(args.target_session_id, args.instruction)
     },
-    whenCaptain,
+    whenCaptainOrAdviser,
   )
 
   registerTool(
@@ -846,6 +1099,7 @@ export async function apply(ctx, config) {
     }, required: ['project_id', 'query', 'task'] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_delegate')
+      requireNotAdviser(caller, 'captain_delegate')
       requireMode(caller, 'workspace-write')
       const p = projects.get(args.project_id)
       if (!p) throw new Error(`project "${args.project_id}" not found`)
@@ -869,7 +1123,7 @@ export async function apply(ctx, config) {
       const model = caller.model.current()
       return createSession(shortTitle(args.task), args.task, cwd, model)
     },
-    whenCaptain,
+    whenCaptainOrAdviser,
   )
 
   // ---- Executor tool ----
@@ -883,6 +1137,7 @@ export async function apply(ctx, config) {
     }, required: ['text'] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'executor_report')
+      requireNotAdviser(caller, 'executor_report')
       requireMode(caller, 'workspace-write')
       const owned = state.memberProjects.get(caller.id)
       if (!owned || owned.size === 0) throw new Error('caller is not an Executor of any project')
@@ -896,7 +1151,7 @@ export async function apply(ctx, config) {
       if (!p) throw new Error('project not found')
       return deliver(p.captainSessionId, `[Executor report] ${args.text}`)
     },
-    whenExecutor,
+    whenExecutorOrAdviser,
   )
 
   // ---- Director tools ----
@@ -1056,6 +1311,10 @@ export async function apply(ctx, config) {
         sendJson(res, 200, {
           ok: true,
           director: state.directorSessionId ?? null,
+          advisers: [
+            ...state.adviserSessionIds.map(id => ({ sessionId: id, scope: 'global' })),
+            ...[...projects.entries()].flatMap(([id, p]) => (p.adviserSessionIds ?? []).map(a => ({ sessionId: a, scope: id }))),
+          ],
           projects: [...projects.entries()].map(([id, p]) => ({ id, name: p.name, captainSessionId: p.captainSessionId, memberSessionIds: p.memberSessionIds ?? [] })),
         })
       },
@@ -1176,6 +1435,26 @@ export async function apply(ctx, config) {
         }
       },
     }))
+
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: '/session-captain/adviser',
+      handler: async (req, res) => {
+        if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
+        if (req.method !== 'POST') { sendJson(res, 405, { ok: false, reason: 'method not allowed' }); return }
+        let parsed
+        try { parsed = JSON.parse((await readBody(req)) || '{}') } catch { sendJson(res, 400, { ok: false, reason: 'invalid json' }); return }
+        const sessionId = parsed?.sessionId
+        if (!sessionId || typeof sessionId !== 'string') { sendJson(res, 400, { ok: false, reason: 'sessionId is required' }); return }
+        const action = parsed?.action || 'set'
+        try {
+          if (action === 'clear') { sendJson(res, 200, await clearAdviser(sessionId)); return }
+          if (action !== 'set') { sendJson(res, 400, { ok: false, reason: 'action must be set or clear' }); return }
+          const scope = parsed?.scope === 'project' ? 'project' : 'global'
+          sendJson(res, 200, await setAdviser(sessionId, scope, parsed?.projectId))
+        } catch (err) { sendJson(res, 400, { ok: false, reason: String(err?.message ?? err) }) }
+      },
+    }))
   }
 
   ctx.systemPrompt.section({
@@ -1184,8 +1463,9 @@ export async function apply(ctx, config) {
     text: ({ agent }) => {
       const role = roleOf(agent?.id)
       if (role === 'captain') return 'You are the Captain of an orchestration project. Use captain_status, captain_message, captain_interrupt, captain_redirect, captain_find_sessions, and captain_delegate to monitor and control your Executor sessions. Wait for Executor results before finalising the project outcome.'
-      if (role === 'director') return 'You are the workspace Admiral (the global commander over ALL harness workspaces and their projects). Use director_report to see every workspace with its projects and Captains, director_delegate (with the workspace path) to assign work anywhere, and captain_message/captain_redirect to talk to a project Captain. Do NOT contact Executor sessions directly in normal operation — Executors report to their Captain. Direct Executor contact is allowed only in emergencies: (a) the project has no Captain or the Captain is not live, (b) the Captain has been unresponsive for more than 10 minutes, (c) a safety-critical or irreversible action is imminent, (d) the Captain explicitly escalates to you. In those cases set emergency=true and pass a short reason; otherwise always route through the Captain.'
+      if (role === 'director') return 'You are the workspace Admiral (the global commander over ALL harness workspaces and their projects). Use director_report to see every workspace with its projects and Captains, director_delegate (with the workspace path) to assign work anywhere, and captain_message/captain_redirect to talk to a project Captain. Do NOT contact Executor sessions directly in normal operation — Executors report to their Captain. Direct Executor contact is allowed only in emergencies: (a) the project has no Captain or the Captain is not live, (b) the Captain has been unresponsive for more than 10 minutes, (c) a safety-critical or irreversible action is imminent, (d) the Captain explicitly escalates to you. In those cases set emergency=true and pass a short reason; otherwise always route through the Captain. Before decisions that affect production or several projects, ask the adviser via adviser_ask.'
       if (role === 'executor') return 'You are an Executor in an orchestration project. Report progress and results to your Captain with executor_report. If you detect that you are repeating the same actions without progress, change your approach and try a different solution.'
+      if (role === 'adviser') return 'You are the Adviser — keeper of direction. You see projects but change nothing. Your work: compare facts with the decision log, notice drift, warn. You do not give orders, assign tasks, or touch membership. Tools: adviser_overview, adviser_memo, adviser_decisions.'
       return ''
     },
   })

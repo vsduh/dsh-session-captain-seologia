@@ -1,7 +1,7 @@
 {
   "name": "dsh-session-captain-seologia",
-  "version": "0.1.0",
-  "description": "Project orchestration for DeepSeek Harness: a captain session coordinates executor sessions, with a workspace-level Director, time budgets, loop avoidance, and find-or-create session reuse.",
+  "version": "0.2.0",
+  "description": "Project orchestration for DeepSeek Harness: a captain session coordinates executor sessions, with a workspace-level Director and a read-only Adviser, time budgets, loop avoidance, and find-or-create session reuse.",
   "keywords": [
     "deepseek",
     "deepseek-harness",
@@ -16,6 +16,7 @@
     "subagent",
     "team",
     "director",
+    "adviser",
     "project",
     "workflow",
     "automation",
