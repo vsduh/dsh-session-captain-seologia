@@ -50,6 +50,7 @@ const isStrArray = v => (Array.isArray(v) && v.every(x => typeof x === 'string')
 const isNum = v => (typeof v === 'number' && Number.isFinite(v)) ? OK : 'must be a finite number'
 const isBool = v => (typeof v === 'boolean') ? OK : 'must be a boolean'
 const isAnyArray = v => Array.isArray(v) ? OK : 'must be an array'
+const isObj = v => (v !== null && typeof v === 'object' && !Array.isArray(v)) ? OK : 'must be an object'
 const opt = check => v => (v === undefined) ? OK : check(v)
 
 function objValidator(shape) {
@@ -107,6 +108,7 @@ const directorSchema = makeSchema(objValidator({
   adviserSessionIds: opt(isStrArray),
   memos: opt(isAnyArray),
   decisions: opt(isAnyArray),
+  progress: opt(isObj),
 }))
 
 const domainSpec = {
@@ -180,6 +182,12 @@ export async function apply(ctx, config) {
     assistantText: new Map(), // sessionId -> accumulated text
     stage: new Map(), // sessionId -> last reported task stage
     progress: new Map(), // sessionId -> reported progress 0..100
+    progressBySession: { ...(domain.global.get().progress ?? {}) },
+  }
+
+  for (const [sid, rec] of Object.entries(state.progressBySession)) {
+    if (rec && rec.stage) state.stage.set(sid, rec.stage)
+    if (rec && typeof rec.progress === 'number') state.progress.set(sid, rec.progress)
   }
 
   function rebuildIndex() {
@@ -1190,8 +1198,12 @@ export async function apply(ctx, config) {
       const caller = requireAgent(exec, 'executor_report')
       requireNotAdviser(caller, 'executor_report')
       requireMode(caller, 'workspace-write')
-      if (args.stage) state.stage.set(caller.id, String(args.stage).slice(0, 120))
-      if (typeof args.progress === 'number' && Number.isFinite(args.progress)) state.progress.set(caller.id, Math.max(0, Math.min(100, Math.round(args.progress))))
+      if (args.stage || typeof args.progress === 'number') {
+        if (args.stage) state.stage.set(caller.id, String(args.stage).slice(0, 120))
+        if (typeof args.progress === 'number' && Number.isFinite(args.progress)) state.progress.set(caller.id, Math.max(0, Math.min(100, Math.round(args.progress))))
+        state.progressBySession[caller.id] = { stage: state.stage.get(caller.id) ?? null, progress: state.progress.get(caller.id) ?? null, at: new Date().toISOString() }
+        await domain.global.set({ ...domain.global.get(), progress: state.progressBySession })
+      }
       const owned = state.memberProjects.get(caller.id)
       if (!owned || owned.size === 0) throw new Error('caller is not an Executor of any project')
       let projectId = args.project_id
