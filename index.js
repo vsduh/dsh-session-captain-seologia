@@ -876,15 +876,18 @@ export async function apply(ctx, config) {
 
   registerTool(
     'director_report',
-    'Admiral report over every project in the workspace: membership, live/running state, budgets, attempts, and loop warnings.',
+    'Admiral report over EVERY harness workspace and every orchestration project: workspace paths, per-project Captains and members, live/running state, attempts, and loop warnings.',
     { type: 'object', properties: {} },
     async () => {
+      const registry = ctx.get('workspaceRegistry')
+      const workspaceList = registry ? registry.list() : []
       const allIds = []
       for (const [, p] of projects.entries()) allIds.push(p.captainSessionId, ...(p.memberSessionIds ?? []))
       const titleById = await readTitles([...new Set(allIds)])
       const summary = [...projects.entries()].map(([, p]) => ({
         id: p.id,
         name: p.name,
+        cwd: p.cwd ?? null,
         captainSessionId: p.captainSessionId,
         members: [p.captainSessionId, ...(p.memberSessionIds ?? [])].map(id => {
           const agent = liveAgent(id)
@@ -899,15 +902,29 @@ export async function apply(ctx, config) {
           }
         }),
       }))
-      return { ok: true, projectCount: summary.length, projects: summary }
+      const byCwd = (cwd) => summary.filter(p => p.cwd === cwd).map(p => ({ id: p.id, name: p.name, captainSessionId: p.captainSessionId, memberCount: Math.max(0, p.members.length - 1) }))
+      const workspaces = workspaceList.map(ws => ({
+        id: ws.id,
+        title: ws.title,
+        path: ws.path,
+        sessionCount: (ws.sessionIds ?? []).length,
+        projects: byCwd(ws.path),
+      }))
+      const knownPaths = new Set(workspaces.map(w => w.path))
+      const projectsOutsideWorkspaces = summary.filter(p => p.cwd && !knownPaths.has(p.cwd)).map(p => ({ id: p.id, name: p.name, cwd: p.cwd, captainSessionId: p.captainSessionId }))
+      return { ok: true, workspaceCount: workspaces.length, workspaces, projectsOutsideWorkspaces, projectCount: summary.length, projects: summary }
     },
     whenDirector,
   )
 
   registerTool(
     'director_delegate',
-    'Admiral global find-or-create: search every session by query; reuse a matching session or create a new, named session, then assign the task. The new session uses the Admiral\'s directory.',
-    { type: 'object', properties: { query: { type: 'string' }, task: { type: 'string' } }, required: ['query', 'task'] },
+    'Admiral global find-or-create: search every session by query; reuse a matching session or create a new, named session in the chosen harness workspace, then assign the task. Defaults to the Admiral\'s own directory.',
+    { type: 'object', properties: {
+      query: { type: 'string' },
+      task: { type: 'string' },
+      workspace: { type: 'string', description: 'Workspace directory (absolute path) to create the session in; defaults to the Admiral\'s directory.' },
+    }, required: ['query', 'task'] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'director_delegate')
       requireMode(caller, 'workspace-write')
@@ -916,7 +933,7 @@ export async function apply(ctx, config) {
         const hit = found.results[0]
         return { ok: true, reused: true, ...deliver(hit.sessionId, args.task), sessionId: hit.sessionId, matchedTitle: hit.title }
       }
-      const cwd = caller.session.header.cwd
+      const cwd = args.workspace ?? caller.session.header.cwd
       const model = caller.model.current()
       return createSession(shortTitle(args.task), args.task, cwd, model)
     },
@@ -1096,7 +1113,7 @@ export async function apply(ctx, config) {
     text: ({ agent }) => {
       const role = roleOf(agent?.id)
       if (role === 'captain') return 'You are the Captain of an orchestration project. Use captain_status, captain_message, captain_interrupt, captain_redirect, captain_find_sessions, and captain_delegate to monitor and control your Executor sessions. Wait for Executor results before finalising the project outcome.'
-      if (role === 'director') return 'You are the workspace Admiral (the global commander over all projects). You see every project and manage its Captain: use director_report for an aggregated view, director_delegate to assign work globally, and captain_message/captain_redirect to talk to a project Captain. Do NOT contact Executor sessions directly in normal operation — Executors report to their Captain. Direct Executor contact is allowed only in emergencies: (a) the project has no Captain or the Captain is not live, (b) the Captain has been unresponsive for more than 10 minutes, (c) a safety-critical or irreversible action is imminent, (d) the Captain explicitly escalates to you. In those cases set emergency=true and pass a short reason; otherwise always route through the Captain.'
+      if (role === 'director') return 'You are the workspace Admiral (the global commander over ALL harness workspaces and their projects). Use director_report to see every workspace with its projects and Captains, director_delegate (with the workspace path) to assign work anywhere, and captain_message/captain_redirect to talk to a project Captain. Do NOT contact Executor sessions directly in normal operation — Executors report to their Captain. Direct Executor contact is allowed only in emergencies: (a) the project has no Captain or the Captain is not live, (b) the Captain has been unresponsive for more than 10 minutes, (c) a safety-critical or irreversible action is imminent, (d) the Captain explicitly escalates to you. In those cases set emergency=true and pass a short reason; otherwise always route through the Captain.'
       if (role === 'executor') return 'You are an Executor in an orchestration project. Report progress and results to your Captain with executor_report. If you detect that you are repeating the same actions without progress, change your approach and try a different solution.'
       return ''
     },
