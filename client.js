@@ -55,6 +55,7 @@ window.__ModuleLoader__.load({
 .sc-row-progress-bar { display:inline-block; width:36px; height:4px; border-radius:2px; background:var(--dsw-alias-bg-layer-2); overflow:hidden; }
 .sc-row-progress-fill { display:block; height:100%; border-radius:2px; transition:width .3s; }
 .sc-row-progress-text { font-size:10px; line-height:1; }
+.sc-row-progress-eta { font-size:10px; line-height:1; color:var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
 .sc-row-progress-dot { width:8px; height:8px; border-radius:50%; background:var(--dsw-alias-state-warn-primary); animation: sc-row-pulse 1.2s ease-in-out infinite; }
 @keyframes sc-row-pulse { 0%,100% { opacity:.45; } 50% { opacity:1; } }
 .sc-dropdown { min-width:240px; max-width:280px; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l2); border-radius:10px; box-shadow:0 12px 32px rgba(0,0,0,0.35); padding:10px 10px 12px; }
@@ -224,6 +225,13 @@ window.__ModuleLoader__.load({
       corporate: { top: 'corpDirector', mid: 'manager', bottom: 'employee' },
       family: { top: 'papa', mid: 'mama', bottom: 'child' },
     };
+    function fmtDuration(ms) {
+      const min = Math.round(ms / 60000)
+      if (min < 60) return min + 'м'
+      const h = Math.floor(min / 60), m = min % 60
+      if (h < 24) return h + 'ч' + (m ? ' ' + m + 'м' : '')
+      return Math.floor(h / 24) + 'д'
+    }
     function roleLabels(t, theme) {
       const keys = THEME_KEYS[theme] || THEME_KEYS.maritime;
       return { top: tr(t, keys.top, keys.top), mid: tr(t, keys.mid, keys.mid), bottom: tr(t, keys.bottom, keys.bottom) };
@@ -712,9 +720,11 @@ window.__ModuleLoader__.load({
       }
       pct = Math.max(0, Math.min(100, Math.round(pct)));
       const color = 'hsl(' + (120 * (pct / 100)) + ',72%,50%)';
-      return h('span', { className: 'sc-row-progress', title: (p.stage ? p.stage + ' · ' : '') + pct + '%' },
+      const eta = (typeof p.remainingMs === 'number' && p.remainingMs > 0) ? '~' + fmtDuration(p.remainingMs) : '';
+      return h('span', { className: 'sc-row-progress', title: (p.stage ? p.stage + ' · ' : '') + pct + '%' + (eta ? ' · осталось ' + eta : '') },
         h('span', { className: 'sc-row-progress-bar' }, h('span', { className: 'sc-row-progress-fill', style: { width: pct + '%', background: color } })),
-        h('span', { className: 'sc-row-progress-text', style: { color } }, pct + '%'));
+        h('span', { className: 'sc-row-progress-text', style: { color } }, pct + '%'),
+        eta ? h('span', { className: 'sc-row-progress-eta' }, eta) : null);
     }
     function ProgressBoard(props) {
       const t = props.t;
