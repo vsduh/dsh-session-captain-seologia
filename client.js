@@ -48,6 +48,7 @@ window.__ModuleLoader__.load({
 .sc-menu-item:hover { background:var(--dsw-alias-bg-layer-2); }
 .sc-menu-icon { display:inline-flex; align-items:center; justify-content:center; width:16px; color:var(--dsw-alias-label-secondary); }
 .sc-menu { display:flex; flex-direction:column; gap:2px; margin:4px 0 0; }
+.sc-progress-chip { display:inline-flex; align-items:center; height:24px; padding:0 8px; border-radius:6px; font-size:12px; line-height:1; color:var(--dsw-alias-label-secondary); background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l2); white-space:nowrap; }
 .sc-dropdown { min-width:240px; max-width:280px; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l2); border-radius:10px; box-shadow:0 12px 32px rgba(0,0,0,0.35); padding:10px 10px 12px; }
 .sc-actions { display:flex; align-items:center; gap:10px; }
 .sc-notice { margin:0; font-size:12px; color:var(--dsw-alias-state-success-primary); }
@@ -107,6 +108,7 @@ window.__ModuleLoader__.load({
         cfg_maxApproachChanges: 'Макс. смен подхода',
         cfg_maxAttempts: 'Макс. попыток',
         cfg_realtimePush: 'Живой обмен (толчок лидеру)', cfg_realtimePushThrottleSec: 'Интервал толчков (сек)',
+        progressWorking: 'Работает', progressIdle: 'Ждёт', progressAttempts: 'попыток',
       },
       en: {
         rolesTitle: 'Roles', settingsTitle: 'Settings', saveLabel: 'Save settings', loadingLabel: 'Loading…',
@@ -154,6 +156,7 @@ window.__ModuleLoader__.load({
         cfg_maxApproachChanges: 'Max approach changes',
         cfg_maxAttempts: 'Max attempts',
         cfg_realtimePush: 'Realtime push', cfg_realtimePushThrottleSec: 'Push throttle (seconds)',
+        progressWorking: 'Working', progressIdle: 'Waiting', progressAttempts: 'attempts',
       },
       ja: {
         rolesTitle: '役割', settingsTitle: '設定', saveLabel: '設定を保存', loadingLabel: '読み込み中…',
@@ -181,6 +184,7 @@ window.__ModuleLoader__.load({
         cfg_maxApproachChanges: '最大アプローチ変更回数',
         cfg_maxAttempts: '最大試行回数',
         cfg_realtimePush: 'リアルタイム通知', cfg_realtimePushThrottleSec: '通知間隔（秒）',
+        progressWorking: '実行中', progressIdle: '待機中', progressAttempts: '回',
         cfg_language: '言語', cfg_hierarchyTheme: '階層テーマ',
         roleDirector: 'アドミラル — すべてのプロジェクトとキャプテンを指揮します。', directorTitle: 'アドミラル',
         roleAdviser: 'アドバイザー — 方向性を確認し、記憶を保ちます。', adviserTitle: 'アドバイザー',
@@ -641,6 +645,29 @@ window.__ModuleLoader__.load({
         }, props.text ? label : h(ShareIcon, null)),
         mounted);
     }
+    function ProgressChip(props) {
+      const s = usePluginSettings();
+      const t = pickT(props.t, s.language);
+      const [p, setP] = React.useState(null);
+      React.useEffect(() => {
+        let alive = true;
+        function load() {
+          fetch('/session-captain/progress?sessionId=' + encodeURIComponent(props.sessionId || ''))
+            .then(r => r.json())
+            .then(d => { if (alive && d && d.ok) setP(d) })
+            .catch(() => {});
+        }
+        load();
+        const onChange = () => { if (alive) load() };
+        if (typeof window !== 'undefined') window.addEventListener(CHANGED_EVENT, onChange);
+        const timer = setInterval(() => { if (alive) load() }, 15000);
+        return () => { alive = false; if (typeof window !== 'undefined') window.removeEventListener(CHANGED_EVENT, onChange); clearInterval(timer) };
+      }, [props.sessionId]);
+      if (!p || p.role === 'none') return null;
+      const label = p.stage ? p.stage : (p.running ? tr(t, 'progressWorking', 'Working') : tr(t, 'progressIdle', 'Waiting'));
+      const attempts = p.attempts > 0 ? ' · ' + p.attempts + ' ' + tr(t, 'progressAttempts', 'attempts') : '';
+      return h('span', { className: 'sc-progress-chip', title: [p.lastToolName, p.lastAssistantText].filter(Boolean).join('\n') }, label + attempts);
+    }
     function Section(props) {
       const s = usePluginSettings();
       const t = pickT(props.t, s.language);
@@ -716,6 +743,12 @@ window.__ModuleLoader__.load({
           id: 'session-captain-role',
           order: 10,
         }, (props) => h(SessionMenuRole, { t, ...props }))), 'session-captain: session menu role');
+        ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+          name: 'conversation.session.header.actions',
+          id: 'session-captain-progress',
+          order: 1005,
+          label: () => 'progress',
+        }, (props) => h(ProgressChip, { t, ...props }))), 'session-captain: header progress');
       },
     };
   },

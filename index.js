@@ -178,6 +178,7 @@ export async function apply(ctx, config) {
     timers: new Map(), // sessionId -> { attempt, hard, startedAt }
     sessionRunMs: new Map(), // sessionId -> cumulative ms
     assistantText: new Map(), // sessionId -> accumulated text
+    stage: new Map(), // sessionId -> last reported task stage
   }
 
   function rebuildIndex() {
@@ -1169,12 +1170,14 @@ export async function apply(ctx, config) {
     'Report progress or a result to the Captain of your project.',
     { type: 'object', properties: {
       text: { type: 'string' },
+      stage: { type: 'string', description: 'Current task stage, e.g. analysis / edits / verification / done.' },
       project_id: { type: 'string', description: 'Project id; required only when the caller is an Executor of several projects.' },
     }, required: ['text'] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'executor_report')
       requireNotAdviser(caller, 'executor_report')
       requireMode(caller, 'workspace-write')
+      if (args.stage) state.stage.set(caller.id, String(args.stage).slice(0, 120))
       const owned = state.memberProjects.get(caller.id)
       if (!owned || owned.size === 0) throw new Error('caller is not an Executor of any project')
       let projectId = args.project_id
@@ -1185,7 +1188,7 @@ export async function apply(ctx, config) {
       if (!owned.has(projectId)) throw new Error('caller is not an Executor of that project')
       const p = projects.get(projectId)
       if (!p) throw new Error('project not found')
-      return deliver(p.captainSessionId, `[Executor report] ${args.text}`)
+      return deliver(p.captainSessionId, `[Executor report]${args.stage ? ' [' + args.stage + ']' : ''} ${args.text}`)
     },
     whenExecutorOrAdviser,
   )
@@ -1472,6 +1475,35 @@ export async function apply(ctx, config) {
       },
     }))
 
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: '/session-captain/progress',
+      handler: async (req, res) => {
+        if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
+        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, reason: 'method not allowed' }); return }
+        const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+        const sessionId = url.searchParams.get('sessionId')
+        if (!sessionId) { sendJson(res, 400, { ok: false, reason: 'sessionId is required' }); return }
+        const sq = ctx.get('sessionQuery')
+        const agent = liveAgent(sessionId)
+        let progress = null
+        if (sq) { try { progress = await sessionProgress(sq, sessionId) } catch (e) { /* ignore */ } }
+        const lastAt = progress ? (Math.max(progress.lastAssistantAt ?? 0, progress.lastToolAt ?? 0) || null) : null
+        sendJson(res, 200, {
+          ok: true,
+          sessionId,
+          role: roleOf(sessionId),
+          stage: state.stage.get(sessionId) ?? null,
+          live: !!agent,
+          running: agent ? agent.status === 'running' : false,
+          idleMs: lastAt ? Date.now() - lastAt : null,
+          lastAssistantText: progress?.lastAssistantText ?? null,
+          lastToolName: progress?.lastToolName ?? null,
+          attempts: state.attempts.get(sessionId) ?? 0,
+          approachChanges: state.approachChanges.get(sessionId) ?? 0,
+        })
+      },
+    }))
   }
 
   ctx.systemPrompt.section({
