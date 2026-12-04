@@ -968,6 +968,16 @@ export async function apply(ctx, config) {
       for await (const chunk of req) body += chunk
       return body
     }
+    async function resolveSessionCwd(sessionId) {
+      const live = ctx.agents.get(sessionId)?.session.header.cwd
+      if (live) return live
+      const sq = ctx.get('sessionQuery')
+      if (!sq) return null
+      try {
+        const snap = await sq.readSession(sessionId)
+        return snap?.session?.cwd ?? null
+      } catch (e) { return null }
+    }
     async function ensureProjectForCwd(cwd, captainSessionId) {
       for (const [id, p] of projects.entries()) if (p.cwd === cwd) return { id, project: p }
       const registry = ctx.get('workspaceRegistry')
@@ -1040,7 +1050,7 @@ export async function apply(ctx, config) {
         try { parsed = JSON.parse((await readBody(req)) || '{}') } catch { sendJson(res, 400, { ok: false, reason: 'invalid json' }); return }
         const sessionId = parsed?.sessionId
         if (!sessionId || typeof sessionId !== 'string') { sendJson(res, 400, { ok: false, reason: 'sessionId is required' }); return }
-        const cwd = ctx.agents.get(sessionId)?.session.header.cwd
+        const cwd = await resolveSessionCwd(sessionId)
         if (!cwd) { sendJson(res, 404, { ok: false, reason: 'session not found' }); return }
         if (parsed?.dryRun) {
           let existing = null
@@ -1093,7 +1103,7 @@ export async function apply(ctx, config) {
         const action = parsed?.action
         if (!sessionId || typeof sessionId !== 'string') { sendJson(res, 400, { ok: false, reason: 'sessionId is required' }); return }
         if (action !== 'add' && action !== 'remove') { sendJson(res, 400, { ok: false, reason: 'action must be add or remove' }); return }
-        const cwd = ctx.agents.get(sessionId)?.session.header.cwd
+        const cwd = await resolveSessionCwd(sessionId)
         if (!cwd) { sendJson(res, 404, { ok: false, reason: 'session not found' }); return }
         let projectId = null
         let project = null
@@ -1123,7 +1133,7 @@ export async function apply(ctx, config) {
         const action = parsed?.action || 'set'
         if (action === 'set') {
           if (!sessionId || typeof sessionId !== 'string') { sendJson(res, 400, { ok: false, reason: 'sessionId is required' }); return }
-          const cwd = ctx.agents.get(sessionId)?.session.header.cwd
+          const cwd = await resolveSessionCwd(sessionId)
           if (!cwd) { sendJson(res, 404, { ok: false, reason: 'session not found' }); return }
           try {
             await domain.global.set({ directorSessionId: sessionId })
