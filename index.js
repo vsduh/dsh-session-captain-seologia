@@ -1042,6 +1042,20 @@ export async function apply(ctx, config) {
         if (!sessionId || typeof sessionId !== 'string') { sendJson(res, 400, { ok: false, reason: 'sessionId is required' }); return }
         const cwd = ctx.agents.get(sessionId)?.session.header.cwd
         if (!cwd) { sendJson(res, 404, { ok: false, reason: 'session not found' }); return }
+        if (parsed?.dryRun) {
+          let existing = null
+          for (const [, x] of projects.entries()) if (x.cwd === cwd) { existing = x; break }
+          const captain = existing?.captainSessionId ?? null
+          sendJson(res, 200, {
+            ok: true,
+            dryRun: true,
+            project: existing ? { id: existing.id, name: existing.name } : null,
+            hasCaptain: !!captain,
+            captainSessionId: captain,
+            sameAsSession: captain === sessionId,
+          })
+          return
+        }
         let projectId = null
         let project = null
         for (const [id, p] of projects.entries()) {
