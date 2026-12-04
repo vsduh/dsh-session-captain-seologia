@@ -434,7 +434,7 @@ export async function apply(ctx, config) {
       const now = new Date().toISOString()
       const record = {
         id,
-        name: args.name,
+        name,
         cwd,
         captainSessionId: captain,
         memberSessionIds: [...new Set(args.member_session_ids ?? [])],
@@ -968,6 +968,26 @@ export async function apply(ctx, config) {
       for await (const chunk of req) body += chunk
       return body
     }
+    async function ensureProjectForCwd(cwd, captainSessionId) {
+      for (const [id, p] of projects.entries()) if (p.cwd === cwd) return { id, project: p }
+      const registry = ctx.get('workspaceRegistry')
+      let title = null
+      if (registry) { try { const ws = await registry.resolveByPath(cwd); title = ws?.title ?? null } catch (e) { /* ignore */ } }
+      const id = `project-${randomUUID()}`
+      const now = new Date().toISOString()
+      const record = {
+        id,
+        name: title ?? (cwd.split(/[\\/]/).filter(Boolean).pop() || 'project'),
+        cwd,
+        captainSessionId,
+        memberSessionIds: [],
+        createdAt: now,
+        updatedAt: now,
+      }
+      await projects.put(id, record)
+      rebuildIndex()
+      return { id, project: record }
+    }
 
     ctx.effect(() => webServer.register({
       kind: 'exact',
@@ -1028,10 +1048,10 @@ export async function apply(ctx, config) {
           if (p.cwd === cwd) { projectId = id; project = p; break }
         }
         if (!project) {
-          const all = [...projects.entries()]
-          if (all.length === 1) { projectId = all[0][0]; project = all[0][1] }
+          const created = await ensureProjectForCwd(cwd, sessionId)
+          projectId = created.id
+          project = created.project
         }
-        if (!project) { sendJson(res, 404, { ok: false, reason: 'no project in this workspace' }); return }
         const previousCaptain = project.captainSessionId
         const members = new Set(project.memberSessionIds ?? [])
         if (previousCaptain !== sessionId) members.add(previousCaptain)
@@ -1066,11 +1086,7 @@ export async function apply(ctx, config) {
         for (const [id, p] of projects.entries()) {
           if (p.cwd === cwd) { projectId = id; project = p; break }
         }
-        if (!project) {
-          const all = [...projects.entries()]
-          if (all.length === 1) { projectId = all[0][0]; project = all[0][1] }
-        }
-        if (!project) { sendJson(res, 404, { ok: false, reason: 'no project in this workspace' }); return }
+        if (!project) { sendJson(res, 404, { ok: false, reason: 'no project in this workspace — make a session the Captain first' }); return }
         if (project.captainSessionId === sessionId) { sendJson(res, 400, { ok: false, reason: 'the Captain cannot be added or removed as an Executor' }); return }
         const members = new Set(project.memberSessionIds ?? [])
         if (action === 'add') members.add(sessionId); else members.delete(sessionId)
