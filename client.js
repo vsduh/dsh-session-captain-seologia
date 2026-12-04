@@ -49,6 +49,8 @@ window.__ModuleLoader__.load({
 .sc-menu-icon { display:inline-flex; align-items:center; justify-content:center; width:16px; color:var(--dsw-alias-label-secondary); }
 .sc-menu { display:flex; flex-direction:column; gap:2px; margin:4px 0 0; }
 .sc-progress-chip { display:inline-flex; align-items:center; height:24px; padding:0 8px; border-radius:6px; font-size:12px; line-height:1; color:var(--dsw-alias-label-secondary); background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l2); white-space:nowrap; }
+.sc-progress-project { display:flex; flex-direction:column; gap:4px; padding:6px 0; border-bottom:0.5px solid var(--dsw-alias-border-l2); }
+.sc-progress-project-name { font-size:13px; font-weight:600; color:var(--dsw-alias-label-primary); }
 .sc-dropdown { min-width:240px; max-width:280px; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l2); border-radius:10px; box-shadow:0 12px 32px rgba(0,0,0,0.35); padding:10px 10px 12px; }
 .sc-actions { display:flex; align-items:center; gap:10px; }
 .sc-notice { margin:0; font-size:12px; color:var(--dsw-alias-state-success-primary); }
@@ -109,6 +111,7 @@ window.__ModuleLoader__.load({
         cfg_maxAttempts: 'Макс. попыток',
         cfg_realtimePush: 'Живой обмен (толчок лидеру)', cfg_realtimePushThrottleSec: 'Интервал толчков (сек)',
         progressWorking: 'Работает', progressIdle: 'Ждёт', progressAttempts: 'попыток',
+        progressBoardTitle: 'Прогресс проектов',
       },
       en: {
         rolesTitle: 'Roles', settingsTitle: 'Settings', saveLabel: 'Save settings', loadingLabel: 'Loading…',
@@ -157,6 +160,7 @@ window.__ModuleLoader__.load({
         cfg_maxAttempts: 'Max attempts',
         cfg_realtimePush: 'Realtime push', cfg_realtimePushThrottleSec: 'Push throttle (seconds)',
         progressWorking: 'Working', progressIdle: 'Waiting', progressAttempts: 'attempts',
+        progressBoardTitle: 'Project progress',
       },
       ja: {
         rolesTitle: '役割', settingsTitle: '設定', saveLabel: '設定を保存', loadingLabel: '読み込み中…',
@@ -185,6 +189,7 @@ window.__ModuleLoader__.load({
         cfg_maxAttempts: '最大試行回数',
         cfg_realtimePush: 'リアルタイム通知', cfg_realtimePushThrottleSec: '通知間隔（秒）',
         progressWorking: '実行中', progressIdle: '待機中', progressAttempts: '回',
+        progressBoardTitle: 'プロジェクト進捗',
         cfg_language: '言語', cfg_hierarchyTheme: '階層テーマ',
         roleDirector: 'アドミラル — すべてのプロジェクトとキャプテンを指揮します。', directorTitle: 'アドミラル',
         roleAdviser: 'アドバイザー — 方向性を確認し、記憶を保ちます。', adviserTitle: 'アドバイザー',
@@ -668,6 +673,26 @@ window.__ModuleLoader__.load({
       const attempts = p.attempts > 0 ? ' · ' + p.attempts + ' ' + tr(t, 'progressAttempts', 'attempts') : '';
       return h('span', { className: 'sc-progress-chip', title: [p.lastToolName, p.lastAssistantText].filter(Boolean).join('\n') }, label + attempts);
     }
+    function ProgressBoard(props) {
+      const t = props.t;
+      const [data, setData] = React.useState(null);
+      React.useEffect(() => {
+        let alive = true;
+        function load() {
+          fetch('/session-captain/overview').then(r => r.json()).then(d => { if (alive && d && d.ok) setData(d) }).catch(() => {});
+        }
+        load();
+        const timer = setInterval(() => { if (alive) load() }, 20000);
+        return () => { alive = false; clearInterval(timer) };
+      }, []);
+      if (!data || !data.projects || data.projects.length === 0) return null;
+      return h('div', { className: 'sc-block' },
+        h('h2', { className: 'sc-h2' }, tr(t, 'progressBoardTitle', 'Project progress')),
+        ...data.projects.map(p => h('div', { key: p.id, className: 'sc-progress-project' },
+          h('div', { className: 'sc-progress-project-name' }, p.name),
+          h('ul', { className: 'sc-list' }, p.members.map(m => h('li', { key: m.sessionId, className: 'sc-code' },
+            (m.title || m.sessionId) + ' · ' + (m.stage || (m.running ? tr(t, 'progressWorking', 'Working') : tr(t, 'progressIdle', 'Waiting'))) + (m.attempts ? ' · ' + m.attempts : '')))))));
+    }
     function Section(props) {
       const s = usePluginSettings();
       const t = pickT(props.t, s.language);
@@ -677,6 +702,7 @@ window.__ModuleLoader__.load({
         h('h1', { className: 'sc-h1' }, t('title')),
         h('p', { className: 'sc-intro' }, t('intro')),
         h(ConfigForm, { t, key: 'config' }),
+        h(ProgressBoard, { t, key: 'progress' }),
         h('h2', { className: 'sc-h2' }, tr(t, 'rolesTitle', 'Roles')),
         h('ul', { className: 'sc-list' },
           h('li', null, L.top + ' — ' + tr(t, 'roleTopDesc', 'commands all projects')),
