@@ -47,6 +47,7 @@ window.__ModuleLoader__.load({
 .sc-menu-item:hover { background:var(--dsw-alias-bg-layer-2); }
 .sc-menu-icon { display:inline-flex; align-items:center; justify-content:center; width:16px; color:var(--dsw-alias-label-secondary); }
 .sc-menu { display:flex; flex-direction:column; gap:2px; margin:4px 0 0; }
+.sc-dropdown { min-width:240px; max-width:280px; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l2); border-radius:10px; box-shadow:0 12px 32px rgba(0,0,0,0.35); padding:10px 10px 12px; }
 .sc-actions { display:flex; align-items:center; gap:10px; }
 .sc-notice { margin:0; font-size:12px; color:var(--dsw-alias-state-success-primary); }
 .sc-error { margin:0; font-size:12px; color:var(--dsw-alias-state-error-primary); }
@@ -346,26 +347,39 @@ window.__ModuleLoader__.load({
       return h('span', { className: 'sc-row-role', title: roleName, 'aria-label': roleName, style: { display: 'inline-flex', alignItems: 'center', marginRight: 2, opacity: role === 'executor' ? 0.85 : 1 } }, h(RoleIcon, { role, theme: s.theme, child, size: 14 }));
     }
     function SessionMenuRole(props) {
-      const [open, setOpen] = React.useState(false);
       const s = usePluginSettings();
       const t = pickT(props.t, s.language);
       const role = useRole(props.sessionId);
       const child = childOf(props.sessionId, s.familyChild);
       const L = roleLabels(t, s.theme);
       const roleName = role === 'admiral' ? L.top : role === 'captain' ? L.mid : role === 'executor' ? L.bottom : tr(t, 'notInProject', 'Not in a project');
-      const dialog = open
-        ? h('div', { className: 'sc-overlay', onClick: () => setOpen(false) },
-            h('div', { role: 'dialog', 'aria-modal': 'true', className: 'sc-modal', onClick: e => e.stopPropagation() },
-              h('div', { className: 'sc-modal-head' },
-                h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')),
-                h('button', { type: 'button', className: 'sc-btn-icon', onClick: () => setOpen(false), 'aria-label': 'Close' }, '✕')),
-              h('div', { className: 'sc-modal-body' }, h(CaptainPanel, { t, sessionId: props.sessionId, role, theme: s.theme, child }))))
+      const [open, setOpen] = React.useState(false);
+      const [pos, setPos] = React.useState({ left: 0, top: 0 });
+      const ref = React.useRef(null);
+      function toggle() {
+        if (!open && ref.current) {
+          const r = ref.current.getBoundingClientRect();
+          const width = Math.min(280, Math.max(220, window.innerWidth - 16));
+          setPos({ left: Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8)), top: Math.min(r.bottom + 4, window.innerHeight - 280) });
+        }
+        setOpen(v => !v);
+      }
+      React.useEffect(() => {
+        if (!open) return;
+        function close(e) { if (ref.current && !ref.current.contains(e.target)) setOpen(false); }
+        document.addEventListener('mousedown', close);
+        return () => document.removeEventListener('mousedown', close);
+      }, [open]);
+      const panel = open
+        ? h('div', { className: 'sc-dropdown', style: { position: 'fixed', left: pos.left, top: pos.top, zIndex: 10001 } },
+            h(CaptainPanel, { t, sessionId: props.sessionId, role, theme: s.theme, child, compact: true }))
         : null;
-      const mounted = dialog && createPortal && typeof document !== 'undefined' ? createPortal(dialog, document.body) : dialog;
+      const mounted = panel && createPortal && typeof document !== 'undefined' ? createPortal(panel, document.body) : panel;
       return h('span', null,
-        h('button', { role: 'menuitem', type: 'button', className: 'sc-menu-item', onClick: () => setOpen(true) },
+        h('button', { ref, role: 'menuitem', type: 'button', className: 'sc-menu-item', 'aria-haspopup': 'true', 'aria-expanded': open ? 'true' : 'false', onClick: toggle },
           h('span', { className: 'sc-menu-icon' }, h(RoleIcon, { role, theme: s.theme, child, size: 14 })),
-          h('span', null, tr(t, 'roleTitle', 'Role') + ': ' + roleName)),
+          h('span', { style: { flex: 1, textAlign: 'left' } }, tr(t, 'roleTitle', 'Role') + ': ' + roleName),
+          h('span', { className: 'sc-menu-icon' }, '›')),
         mounted);
     }
     function toolRow(name) { return h('li', { key: name, className: 'sc-code' }, name); }
@@ -525,8 +539,8 @@ window.__ModuleLoader__.load({
       const admiralBtn = role === 'admiral'
         ? h('button', { type: 'button', className: 'sc-menu-item', onClick: () => admiralCall('clear') }, tr(t, 'clearAdmiral', 'Clear the Admiral'))
         : h('button', { type: 'button', className: 'sc-menu-item', onClick: () => admiralCall('set') }, tr(t, 'setAdmiral', 'Make this session the Admiral'));
-      return h('div', { className: 'sc-block' },
-        h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')),
+      return h('div', { className: props.compact ? 'sc-dropdown-inner' : 'sc-block' },
+        props.compact ? null : h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')),
         h('p', { className: 'sc-p' }, roleName),
         h('div', { className: 'sc-menu' }, ...buttons, admiralBtn));
     }
