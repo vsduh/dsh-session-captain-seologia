@@ -179,6 +179,7 @@ export async function apply(ctx, config) {
     sessionRunMs: new Map(), // sessionId -> cumulative ms
     assistantText: new Map(), // sessionId -> accumulated text
     stage: new Map(), // sessionId -> last reported task stage
+    progress: new Map(), // sessionId -> reported progress 0..100
   }
 
   function rebuildIndex() {
@@ -1171,6 +1172,7 @@ export async function apply(ctx, config) {
     { type: 'object', properties: {
       text: { type: 'string' },
       stage: { type: 'string', description: 'Current task stage, e.g. analysis / edits / verification / done.' },
+      progress: { type: 'number', description: 'Estimated progress 0..100.' },
       project_id: { type: 'string', description: 'Project id; required only when the caller is an Executor of several projects.' },
     }, required: ['text'] },
     async (args, exec) => {
@@ -1178,6 +1180,7 @@ export async function apply(ctx, config) {
       requireNotAdviser(caller, 'executor_report')
       requireMode(caller, 'workspace-write')
       if (args.stage) state.stage.set(caller.id, String(args.stage).slice(0, 120))
+      if (typeof args.progress === 'number' && Number.isFinite(args.progress)) state.progress.set(caller.id, Math.max(0, Math.min(100, Math.round(args.progress))))
       const owned = state.memberProjects.get(caller.id)
       if (!owned || owned.size === 0) throw new Error('caller is not an Executor of any project')
       let projectId = args.project_id
@@ -1188,7 +1191,7 @@ export async function apply(ctx, config) {
       if (!owned.has(projectId)) throw new Error('caller is not an Executor of that project')
       const p = projects.get(projectId)
       if (!p) throw new Error('project not found')
-      return deliver(p.captainSessionId, `[Executor report]${args.stage ? ' [' + args.stage + ']' : ''} ${args.text}`)
+      return deliver(p.captainSessionId, `[Executor report]${args.stage ? ' [' + args.stage + ']' : ''}${typeof args.progress === 'number' ? ' (' + Math.round(args.progress) + '%)' : ''} ${args.text}`)
     },
     whenExecutorOrAdviser,
   )
@@ -1494,6 +1497,7 @@ export async function apply(ctx, config) {
           sessionId,
           role: roleOf(sessionId),
           stage: state.stage.get(sessionId) ?? null,
+          progress: state.progress.get(sessionId) ?? null,
           live: !!agent,
           running: agent ? agent.status === 'running' : false,
           idleMs: lastAt ? Date.now() - lastAt : null,

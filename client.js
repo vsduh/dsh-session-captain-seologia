@@ -51,6 +51,10 @@ window.__ModuleLoader__.load({
 .sc-progress-chip { display:inline-flex; align-items:center; height:24px; padding:0 8px; border-radius:6px; font-size:12px; line-height:1; color:var(--dsw-alias-label-secondary); background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l2); white-space:nowrap; }
 .sc-progress-project { display:flex; flex-direction:column; gap:4px; padding:6px 0; border-bottom:0.5px solid var(--dsw-alias-border-l2); }
 .sc-progress-project-name { font-size:13px; font-weight:600; color:var(--dsw-alias-label-primary); }
+.sc-row-progress { display:inline-flex; align-items:center; gap:4px; margin-right:4px; }
+.sc-row-progress-bar { display:inline-block; width:36px; height:4px; border-radius:2px; background:var(--dsw-alias-bg-layer-2); overflow:hidden; }
+.sc-row-progress-fill { display:block; height:100%; border-radius:2px; transition:width .3s; }
+.sc-row-progress-text { font-size:10px; line-height:1; }
 .sc-dropdown { min-width:240px; max-width:280px; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l2); border-radius:10px; box-shadow:0 12px 32px rgba(0,0,0,0.35); padding:10px 10px 12px; }
 .sc-actions { display:flex; align-items:center; gap:10px; }
 .sc-notice { margin:0; font-size:12px; color:var(--dsw-alias-state-success-primary); }
@@ -673,6 +677,41 @@ window.__ModuleLoader__.load({
       const attempts = p.attempts > 0 ? ' · ' + p.attempts + ' ' + tr(t, 'progressAttempts', 'attempts') : '';
       return h('span', { className: 'sc-progress-chip', title: [p.lastToolName, p.lastAssistantText].filter(Boolean).join('\n') }, label + attempts);
     }
+    function SessionRowProgress(props) {
+      const s = usePluginSettings();
+      const t = pickT(props.t, s.language);
+      const [p, setP] = React.useState(null);
+      React.useEffect(() => {
+        let alive = true;
+        function load() {
+          fetch('/session-captain/progress?sessionId=' + encodeURIComponent(props.sessionId || ''))
+            .then(r => r.json())
+            .then(d => { if (alive && d && d.ok) setP(d) })
+            .catch(() => {});
+        }
+        load();
+        const onChange = () => { if (alive) load() };
+        if (typeof window !== 'undefined') window.addEventListener(CHANGED_EVENT, onChange);
+        const timer = setInterval(() => { if (alive) load() }, 20000);
+        return () => { alive = false; if (typeof window !== 'undefined') window.removeEventListener(CHANGED_EVENT, onChange); clearInterval(timer) };
+      }, [props.sessionId]);
+      if (!p || p.role === 'none') return null;
+      let pct = typeof p.progress === 'number' ? p.progress : null;
+      if (pct === null) {
+        const st = String(p.stage || '').toLowerCase();
+        if (/done|готов|заверш|complete/.test(st)) pct = 100;
+        else if (/verif|провер/.test(st)) pct = 80;
+        else if (/edit|правк|fix|исправ/.test(st)) pct = 50;
+        else if (/analy|анализ|research|исслед/.test(st)) pct = 15;
+        else if (p.running) pct = 10;
+        else pct = 0;
+      }
+      pct = Math.max(0, Math.min(100, Math.round(pct)));
+      const color = 'hsl(' + (120 * (pct / 100)) + ',72%,50%)';
+      return h('span', { className: 'sc-row-progress', title: (p.stage ? p.stage + ' · ' : '') + pct + '%' },
+        h('span', { className: 'sc-row-progress-bar' }, h('span', { className: 'sc-row-progress-fill', style: { width: pct + '%', background: color } })),
+        h('span', { className: 'sc-row-progress-text', style: { color } }, pct + '%'));
+    }
     function ProgressBoard(props) {
       const t = props.t;
       const [data, setData] = React.useState(null);
@@ -702,7 +741,6 @@ window.__ModuleLoader__.load({
         h('h1', { className: 'sc-h1' }, t('title')),
         h('p', { className: 'sc-intro' }, t('intro')),
         h(ConfigForm, { t, key: 'config' }),
-        h(ProgressBoard, { t, key: 'progress' }),
         h('h2', { className: 'sc-h2' }, tr(t, 'rolesTitle', 'Roles')),
         h('ul', { className: 'sc-list' },
           h('li', null, L.top + ' — ' + tr(t, 'roleTopDesc', 'commands all projects')),
@@ -764,6 +802,11 @@ window.__ModuleLoader__.load({
           id: 'session-captain-role',
           order: 10,
         }, (props) => h(SessionRowIcon, { t, ...props }))), 'session-captain: sidebar role');
+        ctx.effect(() => ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register({
+          name: 'sidebar.session.row.trailing',
+          id: 'session-captain-progress',
+          order: 5,
+        }, (props) => h(SessionRowProgress, { t, ...props }))), 'session-captain: sidebar progress');
         ctx.effect(() => ctx.slots.inject('sidebar.workspaces.session.menu.item', () => ctx.slots.register({
           name: 'sidebar.workspaces.session.menu.item',
           id: 'session-captain-role',
