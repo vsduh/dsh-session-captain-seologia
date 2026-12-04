@@ -398,6 +398,8 @@ export async function apply(ctx, config) {
       let lastAssistantAt = null
       let lastToolName = null
       let lastToolAt = null
+      let reportStage = null
+      let reportProgress = null
       for (const ev of events) {
         if (ev.type === 'assistant/message') {
           const msg = ev.data?.message
@@ -406,11 +408,20 @@ export async function apply(ctx, config) {
           if (texts.length) { lastAssistantText = texts.join(' ').slice(0, 240); lastAssistantAt = ev.time }
           const tools = blocks.filter(b => b.type === 'tool-call')
           if (tools.length) { lastToolName = tools[tools.length - 1].name; lastToolAt = ev.time }
+          for (const b of blocks) {
+            if (b.type === 'tool-call' && b.name === 'executor_report') {
+              try {
+                const a = JSON.parse(b.arguments || '{}')
+                if (a.stage) reportStage = String(a.stage).slice(0, 120)
+                if (typeof a.progress === 'number' && Number.isFinite(a.progress)) reportProgress = Math.max(0, Math.min(100, Math.round(a.progress)))
+              } catch (e) { /* ignore */ }
+            }
+          }
         }
       }
-      return { lastAssistantText, lastAssistantAt, lastToolName, lastToolAt, createdAt: surface.session?.createdAt ?? null }
+      return { lastAssistantText, lastAssistantAt, lastToolName, lastToolAt, reportStage, reportProgress, createdAt: surface.session?.createdAt ?? null }
     } catch {
-      return { lastAssistantText: null, lastAssistantAt: null, lastToolName: null, lastToolAt: null, createdAt: null }
+      return { lastAssistantText: null, lastAssistantAt: null, lastToolName: null, lastToolAt: null, reportStage: null, reportProgress: null, createdAt: null }
     }
   }
 
@@ -1493,10 +1504,11 @@ export async function apply(ctx, config) {
         if (sq) { try { progress = await sessionProgress(sq, sessionId) } catch (e) { /* ignore */ } }
         const lastAt = progress ? (Math.max(progress.lastAssistantAt ?? 0, progress.lastToolAt ?? 0) || null) : null
         const budget = budgetFor(sessionId)
-        const reported = state.progress.get(sessionId)
-        let pct = (typeof reported === 'number') ? reported : null
+        const stage = state.stage.get(sessionId) ?? progress?.reportStage ?? null
+        const reported = (typeof state.progress.get(sessionId) === 'number') ? state.progress.get(sessionId) : (typeof progress?.reportProgress === 'number' ? progress.reportProgress : null)
+        let pct = reported
         if (pct === null) {
-          const st = String(state.stage.get(sessionId) || '').toLowerCase()
+          const st = String(stage || '').toLowerCase()
           if (/done|готов|заверш|complete/.test(st)) pct = 100
           else if (/verif|провер/.test(st)) pct = 80
           else if (/edit|правк|fix|исправ/.test(st)) pct = 50
@@ -1511,7 +1523,7 @@ export async function apply(ctx, config) {
           ok: true,
           sessionId,
           role: roleOf(sessionId),
-          stage: state.stage.get(sessionId) ?? null,
+          stage,
           progress: pct,
           reportedProgress: reported ?? null,
           elapsedMs,
