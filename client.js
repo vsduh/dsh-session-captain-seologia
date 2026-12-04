@@ -48,7 +48,7 @@ window.__ModuleLoader__.load({
 .sc-error { margin:0; font-size:12px; color:var(--dsw-alias-state-error-primary); }
 .sc-fade { margin:0; font-size:13px; color:var(--dsw-alias-label-secondary); }
 .sc-overlay { position:fixed; inset:0; z-index:10000; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(0,0,0,0.5); }
-.sc-modal { box-sizing:border-box; width:min(680px,92vw); max-height:82vh; overflow:auto; background:var(--dsw-alias-bg-overlay); color:var(--dsw-alias-label-primary); border:0.5px solid var(--dsw-alias-border-l2); border-radius:12px; box-shadow:0 12px 40px rgba(0,0,0,0.45); }
+.sc-modal { box-sizing:border-box; width:min(460px,92vw); max-height:82vh; overflow:auto; background:var(--dsw-alias-bg-overlay); color:var(--dsw-alias-label-primary); border:0.5px solid var(--dsw-alias-border-l2); border-radius:12px; box-shadow:0 12px 40px rgba(0,0,0,0.35); }
 .sc-modal-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 20px; border-bottom:0.5px solid var(--dsw-alias-border-l2); }
 .sc-modal-body { padding:16px 20px 20px; }
 .sc-link { color:var(--dsw-alias-brand-primary); text-decoration:none; font-size:13px; }
@@ -508,7 +508,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'sc-modal-head' },
                 h('h2', { className: 'sc-h2' }, t('title')),
                 h('button', { type: 'button', className: 'sc-btn-icon', onClick: () => setOpen(false), 'aria-label': 'Close' }, '✕')),
-              h('div', { className: 'sc-modal-body' }, h(CaptainPanel, { t, sessionId: props.sessionId, role, theme, key: 'captain' }), h(ConfigForm, { t, key: 'header-config' }))))
+              h('div', { className: 'sc-modal-body' }, h(CaptainPanel, { t, sessionId: props.sessionId, role, theme, key: 'captain' }))))
         : null;
       const mounted = dialog && createPortal && typeof document !== 'undefined' ? createPortal(dialog, document.body) : dialog;
       return h('span', { className: 'sc-actions' },
