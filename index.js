@@ -32,7 +32,7 @@ const DEFAULTS = {
   language: 'auto',
   familyChild: 'random',
   realtimePush: true,
-  realtimePushThrottleSec: 60,
+  realtimePushThrottleSec: 30,
 }
 
 /** Selectable hierarchy themes (role labels are rendered in the client). */
