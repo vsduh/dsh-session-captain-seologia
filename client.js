@@ -46,12 +46,13 @@ window.__ModuleLoader__.load({
 .sc-menu-item { display:flex; align-items:center; gap:8px; width:100%; padding:6px 8px; border:0; background:transparent; color:inherit; font:inherit; font-size:13px; text-align:left; border-radius:6px; cursor:pointer; }
 .sc-menu-item:hover { background:var(--dsw-alias-bg-layer-2); }
 .sc-menu-icon { display:inline-flex; align-items:center; justify-content:center; width:16px; color:var(--dsw-alias-label-secondary); }
+.sc-menu { display:flex; flex-direction:column; gap:2px; margin:4px 0 0; }
 .sc-actions { display:flex; align-items:center; gap:10px; }
 .sc-notice { margin:0; font-size:12px; color:var(--dsw-alias-state-success-primary); }
 .sc-error { margin:0; font-size:12px; color:var(--dsw-alias-state-error-primary); }
 .sc-fade { margin:0; font-size:13px; color:var(--dsw-alias-label-secondary); }
 .sc-overlay { position:fixed; inset:0; z-index:10000; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(0,0,0,0.5); }
-.sc-modal { box-sizing:border-box; width:min(460px,92vw); max-height:82vh; overflow:auto; background:var(--dsw-alias-bg-overlay); color:var(--dsw-alias-label-primary); border:0.5px solid var(--dsw-alias-border-l2); border-radius:12px; box-shadow:0 12px 40px rgba(0,0,0,0.35); }
+.sc-modal { box-sizing:border-box; width:min(380px,92vw); max-height:82vh; overflow:auto; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); border:1px solid var(--dsw-alias-border-l2); border-radius:10px; box-shadow:0 12px 40px rgba(0,0,0,0.35); }
 .sc-modal-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 20px; border-bottom:0.5px solid var(--dsw-alias-border-l2); }
 .sc-modal-body { padding:16px 20px 20px; }
 .sc-link { color:var(--dsw-alias-brand-primary); text-decoration:none; font-size:13px; }
@@ -513,21 +514,21 @@ window.__ModuleLoader__.load({
       }
       const buttons = [];
       if (role === 'none') {
-        buttons.push(h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: () => memberCall('add') }, tr(t, 'addToProject', 'Add to project')));
-        buttons.push(h('button', { type: 'button', className: 'sc-btn', onClick: checkCaptain }, tr(t, 'makeCaptain', 'Make this session the Captain')));
+        buttons.push(h('button', { type: 'button', className: 'sc-menu-item', onClick: () => memberCall('add') }, tr(t, 'addToProject', 'Add to project')));
+        buttons.push(h('button', { type: 'button', className: 'sc-menu-item', onClick: checkCaptain }, tr(t, 'makeCaptain', 'Make this session the Captain')));
       } else if (role === 'executor') {
-        buttons.push(h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: checkCaptain }, tr(t, 'makeCaptain', 'Make this session the Captain')));
-        buttons.push(h('button', { type: 'button', className: 'sc-btn', onClick: () => memberCall('remove') }, tr(t, 'removeFromProject', 'Remove from project')));
+        buttons.push(h('button', { type: 'button', className: 'sc-menu-item', onClick: checkCaptain }, tr(t, 'makeCaptain', 'Make this session the Captain')));
+        buttons.push(h('button', { type: 'button', className: 'sc-menu-item', onClick: () => memberCall('remove') }, tr(t, 'removeFromProject', 'Remove from project')));
       } else if (role === 'captain' || role === 'admiral') {
-        buttons.push(h('button', { type: 'button', className: 'sc-btn', onClick: checkCaptain }, tr(t, 'makeCaptain', 'Make this session the Captain')));
+        buttons.push(h('button', { type: 'button', className: 'sc-menu-item', onClick: checkCaptain }, tr(t, 'makeCaptain', 'Make this session the Captain')));
       }
       const admiralBtn = role === 'admiral'
-        ? h('button', { type: 'button', className: 'sc-btn', onClick: () => admiralCall('clear') }, tr(t, 'clearAdmiral', 'Clear the Admiral'))
-        : h('button', { type: 'button', className: 'sc-btn', onClick: () => admiralCall('set') }, tr(t, 'setAdmiral', 'Make this session the Admiral'));
+        ? h('button', { type: 'button', className: 'sc-menu-item', onClick: () => admiralCall('clear') }, tr(t, 'clearAdmiral', 'Clear the Admiral'))
+        : h('button', { type: 'button', className: 'sc-menu-item', onClick: () => admiralCall('set') }, tr(t, 'setAdmiral', 'Make this session the Admiral'));
       return h('div', { className: 'sc-block' },
         h('h2', { className: 'sc-h2' }, tr(t, 'roleTitle', 'Role')),
         h('p', { className: 'sc-p' }, roleName),
-        h('div', { className: 'sc-actions' }, ...buttons, admiralBtn));
+        h('div', { className: 'sc-menu' }, ...buttons, admiralBtn));
     }
     function HeaderButton(props) {
       const s = usePluginSettings();
