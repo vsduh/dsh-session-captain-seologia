@@ -356,27 +356,27 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = React.useState(false);
       const [pos, setPos] = React.useState({ left: 0, top: 0 });
       const ref = React.useRef(null);
-      function toggle() {
-        if (!open && ref.current) {
-          const r = ref.current.getBoundingClientRect();
-          const width = Math.min(280, Math.max(220, window.innerWidth - 16));
-          setPos({ left: Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8)), top: Math.min(r.bottom + 4, window.innerHeight - 280) });
-        }
-        setOpen(v => !v);
+      const timer = React.useRef(null);
+      function openPanel() {
+        if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+        if (open || !ref.current) return;
+        const r = ref.current.getBoundingClientRect();
+        const width = 260;
+        setPos({ left: Math.min(r.right + 4, Math.max(8, window.innerWidth - width - 8)), top: Math.min(Math.max(8, r.top), Math.max(8, window.innerHeight - 280)) });
+        setOpen(true);
       }
-      React.useEffect(() => {
-        if (!open) return;
-        function close(e) { if (ref.current && !ref.current.contains(e.target)) setOpen(false); }
-        document.addEventListener('mousedown', close);
-        return () => document.removeEventListener('mousedown', close);
-      }, [open]);
+      function scheduleClose() {
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(() => { timer.current = null; setOpen(false); }, 180);
+      }
+      React.useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
       const panel = open
-        ? h('div', { className: 'sc-dropdown', style: { position: 'fixed', left: pos.left, top: pos.top, zIndex: 10001 } },
+        ? h('div', { className: 'sc-dropdown', style: { position: 'fixed', left: pos.left, top: pos.top, zIndex: 10001 }, onMouseEnter: openPanel, onMouseLeave: scheduleClose },
             h(CaptainPanel, { t, sessionId: props.sessionId, role, theme: s.theme, child, compact: true }))
         : null;
       const mounted = panel && createPortal && typeof document !== 'undefined' ? createPortal(panel, document.body) : panel;
       return h('span', null,
-        h('button', { ref, role: 'menuitem', type: 'button', className: 'sc-menu-item', 'aria-haspopup': 'true', 'aria-expanded': open ? 'true' : 'false', onClick: toggle },
+        h('button', { ref, role: 'menuitem', type: 'button', className: 'sc-menu-item', 'aria-haspopup': 'true', 'aria-expanded': open ? 'true' : 'false', onMouseEnter: openPanel, onMouseLeave: scheduleClose, onClick: openPanel },
           h('span', { className: 'sc-menu-icon' }, h(RoleIcon, { role, theme: s.theme, child, size: 14 })),
           h('span', { style: { flex: 1, textAlign: 'left' } }, tr(t, 'roleTitle', 'Role') + ': ' + roleName),
           h('span', { className: 'sc-menu-icon' }, '›')),
