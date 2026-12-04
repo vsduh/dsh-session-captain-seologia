@@ -408,9 +408,9 @@ export async function apply(ctx, config) {
           if (tools.length) { lastToolName = tools[tools.length - 1].name; lastToolAt = ev.time }
         }
       }
-      return { lastAssistantText, lastAssistantAt, lastToolName, lastToolAt }
+      return { lastAssistantText, lastAssistantAt, lastToolName, lastToolAt, createdAt: surface.session?.createdAt ?? null }
     } catch {
-      return { lastAssistantText: null, lastAssistantAt: null, lastToolName: null, lastToolAt: null }
+      return { lastAssistantText: null, lastAssistantAt: null, lastToolName: null, lastToolAt: null, createdAt: null }
     }
   }
 
@@ -1495,12 +1495,18 @@ export async function apply(ctx, config) {
         const budget = budgetFor(sessionId)
         const reported = state.progress.get(sessionId)
         let pct = (typeof reported === 'number') ? reported : null
-        if (pct === null && budget) {
-          const startedAt = state.attemptStart.get(sessionId)?.startedAt
-          const running = agent ? agent.status === 'running' : false
-          const elapsed = running && startedAt ? Date.now() - startedAt : 0
-          if (elapsed > 0) pct = Math.min(95, Math.max(1, Math.round((elapsed / Math.max(1, budget.attemptMs)) * 100)))
+        if (pct === null) {
+          const st = String(state.stage.get(sessionId) || '').toLowerCase()
+          if (/done|готов|заверш|complete/.test(st)) pct = 100
+          else if (/verif|провер/.test(st)) pct = 80
+          else if (/edit|правк|fix|исправ/.test(st)) pct = 50
+          else if (/analy|анализ|research|исслед/.test(st)) pct = 15
         }
+        const runMs = (state.sessionRunMs.get(sessionId) ?? 0) + (agent?.status === 'running' && state.attemptStart.get(sessionId)?.startedAt ? Date.now() - state.attemptStart.get(sessionId).startedAt : 0)
+        const ageMs = progress?.createdAt ? Math.max(0, Date.now() - progress.createdAt) : 0
+        const elapsedMs = runMs > 0 ? runMs : ageMs
+        let remainingMs = null
+        if (elapsedMs > 0 && typeof pct === 'number' && pct > 0 && pct < 100) remainingMs = Math.round(elapsedMs * (100 - pct) / pct)
         sendJson(res, 200, {
           ok: true,
           sessionId,
@@ -1508,6 +1514,8 @@ export async function apply(ctx, config) {
           stage: state.stage.get(sessionId) ?? null,
           progress: pct,
           reportedProgress: reported ?? null,
+          elapsedMs,
+          remainingMs,
           live: !!agent,
           running: agent ? agent.status === 'running' : false,
           idleMs: lastAt ? Date.now() - lastAt : null,
