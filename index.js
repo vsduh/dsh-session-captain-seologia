@@ -598,7 +598,7 @@ export async function apply(ctx, config) {
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_set_director')
       requireMode(caller, 'workspace-write')
-      const next = { ...(args.session_id !== undefined ? { directorSessionId: args.session_id } : {}) }
+      const next = { ...domain.global.get(), ...(args.session_id !== undefined ? { directorSessionId: args.session_id } : {}) }
       await domain.global.set(next)
       state.directorSessionId = next.directorSessionId
       return { ok: true, directorSessionId: next.directorSessionId ?? null }
@@ -1420,13 +1420,13 @@ export async function apply(ctx, config) {
           const cwd = await resolveSessionCwd(sessionId)
           if (!cwd) { sendJson(res, 404, { ok: false, reason: 'session not found' }); return }
           try {
-            await domain.global.set({ directorSessionId: sessionId })
+            await domain.global.set({ ...domain.global.get(), directorSessionId: sessionId })
             state.directorSessionId = sessionId
             sendJson(res, 200, { ok: true, action: 'set', sessionId })
           } catch (err) { sendJson(res, 500, { ok: false, reason: 'failed to save the Admiral designation: ' + String(err) }) }
         } else if (action === 'clear') {
           try {
-            await domain.global.set({ directorSessionId: undefined })
+            await domain.global.set({ ...domain.global.get(), directorSessionId: undefined })
             state.directorSessionId = undefined
             sendJson(res, 200, { ok: true, action: 'clear' })
           } catch (err) { sendJson(res, 500, { ok: false, reason: 'failed to clear the Admiral designation: ' + String(err) }) }
