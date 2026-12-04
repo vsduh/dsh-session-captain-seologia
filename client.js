@@ -269,7 +269,7 @@ window.__ModuleLoader__.load({
     const ICONS = {
       star: 'M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z',
       anchor: 'M17 15l1.55 1.55c-.96 1.69-3.33 3.04-5.55 3.37V11h3V9h-3V7.82C14.16 7.4 15 6.3 15 5c0-1.65-1.35-3-3-3S9 3.35 9 5c0 1.3.84 2.4 2 2.82V9H8v2h3v8.92c-2.22-.33-4.59-1.68-5.55-3.37L7 15l-4-3v3c0 2.9 2.09 5.06 5.55 5.63C9.53 20.86 11 22 12 22s2.47-1.14 3.45-1.37C18.91 20.06 21 17.9 21 15v-3l-4 3z',
-      shield: 'M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z',
+      shield: 'M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z M10.8 6h2.4v4.2h4.2v2.4h-4.2v4.2h-2.4v-4.2H6.6v-2.4h4.2z',
       briefcase: 'M20 7h-4V5l-2-2h-4L8 5v2H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V9c0-1.11-.89-2-2-2zm-6 0h-4V5h4v2z',
       building: 'M12 7V3H2v18h20V7H12zM6 19H4v-2h2v2zm0-4H4v-2h2v2zm0-4H4V9h2v2zm0-4H4V5h2v2zm4 12H8v-2h2v2zm0-4H8v-2h2v2zm0-4H8V9h2v2zm0-4H8V5h2v2zm10 12h-8v-2h2v-2h-2v-2h2v-2h-2V9h8v10zm-2-8h-2v2h2v-2zm0 4h-2v2h2v-2z',
       family: 'M16 4c0-1.11.89-2 2-2s2 .89 2 2-.89 2-2 2-2-.89-2-2zm4 18v-6h2.5l-2.54-7.63A2.01 2.01 0 0 0 18.06 7h-.12a2 2 0 0 0-1.9 1.37l-.86 2.58c1.08.6 1.82 1.73 1.82 3.05v8h3zm-7.5-10.5c.83 0 1.5-.67 1.5-1.5s-.67-1.5-1.5-1.5S11 9.17 11 10s.67 1.5 1.5 1.5zM5.5 6c1.11 0 2-.89 2-2s-.89-2-2-2-2 .89-2 2 .89 2 2 2zm2 16v-7H9V9c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v6h1.5v7h4zm6.5 0v-4h1v-4c0-.83-.67-1.5-1.5-1.5h-2c-.83 0-1.5.67-1.5 1.5v4h1v4h3z',
@@ -304,7 +304,7 @@ window.__ModuleLoader__.load({
       const vb = sym ? sym.vb : '0 0 24 24';
       const color = role === 'admiral' || role === 'captain' ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)';
       const size = props.size || 18;
-      return h('svg', { viewBox: vb, width: size, height: size, fill: 'currentColor', 'aria-hidden': 'true', style: { display: 'block', color } }, h('path', { d }));
+      return h('svg', { viewBox: vb, width: size, height: size, fill: 'currentColor', 'aria-hidden': 'true', style: { display: 'block', color } }, h('path', { d, fillRule: 'evenodd' }));
     }
     function useRole(sessionId) {
       const [role, setRole] = React.useState('none');
