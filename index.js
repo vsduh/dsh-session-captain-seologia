@@ -1504,6 +1504,42 @@ export async function apply(ctx, config) {
         })
       },
     }))
+
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: '/session-captain/overview',
+      handler: async (req, res) => {
+        if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
+        if (req.method !== 'GET') { sendJson(res, 405, { ok: false, reason: 'method not allowed' }); return }
+        const sq = ctx.get('sessionQuery')
+        const allIds = []
+        for (const [, p] of projects.entries()) allIds.push(p.captainSessionId, ...(p.memberSessionIds ?? []))
+        const titleById = await readTitles([...new Set(allIds)])
+        const out = []
+        for (const [id, p] of projects.entries()) {
+          const members = []
+          for (const sid of [p.captainSessionId, ...(p.memberSessionIds ?? [])]) {
+            const agent = liveAgent(sid)
+            let progress = null
+            if (sq) { try { progress = await sessionProgress(sq, sid) } catch (e) { /* ignore */ } }
+            const lastAt = progress ? (Math.max(progress.lastAssistantAt ?? 0, progress.lastToolAt ?? 0) || null) : null
+            members.push({
+              sessionId: sid,
+              title: titleById.get(sid) ?? null,
+              role: sid === p.captainSessionId ? 'captain' : 'executor',
+              stage: state.stage.get(sid) ?? null,
+              live: !!agent,
+              running: agent ? agent.status === 'running' : false,
+              idleMs: lastAt ? Date.now() - lastAt : null,
+              lastToolName: progress?.lastToolName ?? null,
+              attempts: state.attempts.get(sid) ?? 0,
+            })
+          }
+          out.push({ id, name: p.name, captainSessionId: p.captainSessionId, members })
+        }
+        sendJson(res, 200, { ok: true, projects: out })
+      },
+    }))
   }
 
   ctx.systemPrompt.section({
