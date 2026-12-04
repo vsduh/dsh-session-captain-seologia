@@ -408,19 +408,25 @@ export async function apply(ctx, config) {
     'captain_project_create',
     'Create a NEW orchestration project: one Captain session coordinates Executor sessions. The caller becomes Captain unless another session id is given. Reuses an existing project with the same name and Captain instead of creating a duplicate. To change the Captain of an existing project, use captain_project_update instead.',
     { type: 'object', properties: {
-      name: { type: 'string', description: 'Project name.' },
-      cwd: { type: 'string', description: 'Shared working directory; defaults to the caller session directory.' },
+      name: { type: 'string', description: 'Project name; defaults to the workspace title (a workspace is one project).' },
+      cwd: { type: 'string', description: 'Workspace directory; defaults to the caller session directory.' },
       captain_session_id: { type: 'string', description: 'Session id to designate Captain; defaults to the caller.' },
       member_session_ids: { type: 'array', items: { type: 'string' }, description: 'Initial executor session ids.' },
-    }, required: ['name'] },
+    }, required: [] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_project_create')
       requireMode(caller, 'workspace-write')
       const captain = args.captain_session_id ?? caller.id
       const cwd = args.cwd ?? caller.session.header.cwd
-      // Idempotent: reuse an existing project with the same name for the same Captain.
+      const registry = ctx.get('workspaceRegistry')
+      let wsTitle = null
+      if (registry) {
+        try { const ws = await registry.resolveByPath(cwd); wsTitle = ws?.title ?? null } catch (e) { /* ignore */ }
+      }
+      const name = args.name ?? wsTitle ?? 'project'
+      // Idempotent: a workspace is one project, so reuse the project for this directory.
       for (const [, existing] of projects.entries()) {
-        if (existing.captainSessionId === captain && existing.name === args.name) {
+        if ((existing.cwd === cwd && existing.name === name) || (existing.captainSessionId === captain && existing.name === name)) {
           return { ok: true, reused: true, project: existing }
         }
       }
