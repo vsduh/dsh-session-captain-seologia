@@ -55,6 +55,8 @@ window.__ModuleLoader__.load({
 .sc-row-progress-bar { display:inline-block; width:36px; height:4px; border-radius:2px; background:var(--dsw-alias-bg-layer-2); overflow:hidden; }
 .sc-row-progress-fill { display:block; height:100%; border-radius:2px; transition:width .3s; }
 .sc-row-progress-text { font-size:10px; line-height:1; }
+.sc-row-progress-dot { width:8px; height:8px; border-radius:50%; background:var(--dsw-alias-state-warn-primary); animation: sc-row-pulse 1.2s ease-in-out infinite; }
+@keyframes sc-row-pulse { 0%,100% { opacity:.45; } 50% { opacity:1; } }
 .sc-dropdown { min-width:240px; max-width:280px; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l2); border-radius:10px; box-shadow:0 12px 32px rgba(0,0,0,0.35); padding:10px 10px 12px; }
 .sc-actions { display:flex; align-items:center; gap:10px; }
 .sc-notice { margin:0; font-size:12px; color:var(--dsw-alias-state-success-primary); }
@@ -703,9 +705,11 @@ window.__ModuleLoader__.load({
         else if (/verif|провер/.test(st)) pct = 80;
         else if (/edit|правк|fix|исправ/.test(st)) pct = 50;
         else if (/analy|анализ|research|исслед/.test(st)) pct = 15;
-        else if (p.running) pct = 10;
       }
-      if (pct === null) return null;
+      if (pct === null) {
+        if (!p.running) return null;
+        return h('span', { className: 'sc-row-progress', title: p.stage || tr(t, 'progressWorking', 'Working') }, h('span', { className: 'sc-row-progress-dot' }));
+      }
       pct = Math.max(0, Math.min(100, Math.round(pct)));
       const color = 'hsl(' + (120 * (pct / 100)) + ',72%,50%)';
       return h('span', { className: 'sc-row-progress', title: (p.stage ? p.stage + ' · ' : '') + pct + '%' },
