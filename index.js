@@ -404,6 +404,23 @@ export async function apply(ctx, config) {
 
   // ---- management (always available) ----
 
+  async function sessionCwdOf(sessionId) {
+    const live = ctx.agents.get(sessionId)?.session.header.cwd
+    if (live) return live
+    const sq = ctx.get('sessionQuery')
+    if (!sq) return null
+    try { const snap = await sq.readSession(sessionId); return snap?.session?.cwd ?? null } catch (e) { return null }
+  }
+  async function assertMembersInWorkspace(sessionIds, cwd, projectName) {
+    for (const sid of sessionIds ?? []) {
+      if (!sid) continue
+      const memberCwd = await sessionCwdOf(sid)
+      if (memberCwd && cwd && memberCwd !== cwd) {
+        throw new Error(`session ${sid} belongs to workspace ${memberCwd}, not ${cwd}; only sessions of "${projectName}" may join it`)
+      }
+    }
+  }
+
   registerTool(
     'captain_project_create',
     'Create a NEW orchestration project: one Captain session coordinates Executor sessions. The caller becomes Captain unless another session id is given. Reuses an existing project with the same name and Captain instead of creating a duplicate. To change the Captain of an existing project, use captain_project_update instead.',
@@ -424,6 +441,7 @@ export async function apply(ctx, config) {
         try { const ws = await registry.resolveByPath(cwd); wsTitle = ws?.title ?? null } catch (e) { /* ignore */ }
       }
       const name = args.name ?? wsTitle ?? 'project'
+      await assertMembersInWorkspace([captain, ...(args.member_session_ids ?? [])], cwd, name)
       // Idempotent: a workspace is one project, so reuse the project for this directory.
       for (const [, existing] of projects.entries()) {
         if ((existing.cwd === cwd && existing.name === name) || (existing.captainSessionId === captain && existing.name === name)) {
@@ -479,6 +497,7 @@ export async function apply(ctx, config) {
       requireMode(caller, 'workspace-write')
       const current = projects.get(args.project_id)
       if (!current) throw new Error(`project "${args.project_id}" not found`)
+      await assertMembersInWorkspace([...(args.member_session_ids ?? []), ...(args.captain_session_id !== undefined ? [args.captain_session_id] : [])], current.cwd, current.name)
       const role = roleOf(caller.id)
       const claimingCaptain = args.captain_session_id === caller.id
       if (role !== 'director' && current.captainSessionId !== caller.id && !claimingCaptain) {
@@ -836,6 +855,8 @@ export async function apply(ctx, config) {
       const found = await findSessions(args.query, 1)
       if (found.ok && found.results.length > 0) {
         const hit = found.results[0]
+        const hitCwd = await sessionCwdOf(hit.sessionId)
+        if (hitCwd && p.cwd && hitCwd !== p.cwd) return { ok: false, reason: `session ${hit.sessionId} belongs to workspace ${hitCwd}, not ${p.cwd}` }
         if (!(p.memberSessionIds ?? []).includes(hit.sessionId) && hit.sessionId !== p.captainSessionId) {
           const next = { ...p, memberSessionIds: [...(p.memberSessionIds ?? []), hit.sessionId], updatedAt: new Date().toISOString() }
           await projects.put(p.id, next)
@@ -1112,6 +1133,10 @@ export async function apply(ctx, config) {
         }
         if (!project) { sendJson(res, 404, { ok: false, reason: 'no project in this workspace — make a session the Captain first' }); return }
         if (project.captainSessionId === sessionId) { sendJson(res, 400, { ok: false, reason: 'the Captain cannot be added or removed as an Executor' }); return }
+        if (action === 'add') {
+          const memberCwd = await sessionCwdOf(sessionId)
+          if (memberCwd && project.cwd && memberCwd !== project.cwd) { sendJson(res, 400, { ok: false, reason: 'session belongs to another workspace' }); return }
+        }
         const members = new Set(project.memberSessionIds ?? [])
         if (action === 'add') members.add(sessionId); else members.delete(sessionId)
         const next = { ...project, memberSessionIds: [...members], updatedAt: new Date().toISOString() }
