@@ -1168,7 +1168,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'executor_report',
-    'Report progress or a result to the Captain of your project.',
+    'Report progress or a result to the Captain of your project. Include stage and progress (0-100) so the Captain and the Admiral always see where the task is.',
     { type: 'object', properties: {
       text: { type: 'string' },
       stage: { type: 'string', description: 'Current task stage, e.g. analysis / edits / verification / done.' },
@@ -1563,7 +1563,7 @@ export async function apply(ctx, config) {
       const role = roleOf(agent?.id)
       if (role === 'captain') return 'You are the Captain of an orchestration project. Use captain_status, captain_message, captain_interrupt, captain_redirect, captain_find_sessions, and captain_delegate to monitor and control your Executor sessions. Wait for Executor results before finalising the project outcome.'
       if (role === 'director') return 'You are the workspace Admiral (the global commander over ALL harness workspaces and their projects). Use director_report to see every workspace with its projects and Captains, director_delegate (with the workspace path) to assign work anywhere, and captain_message/captain_redirect to talk to a project Captain. Do NOT contact Executor sessions directly in normal operation — Executors report to their Captain. Direct Executor contact is allowed only in emergencies: (a) the project has no Captain or the Captain is not live, (b) the Captain has been unresponsive for more than 10 minutes, (c) a safety-critical or irreversible action is imminent, (d) the Captain explicitly escalates to you. In those cases set emergency=true and pass a short reason; otherwise always route through the Captain. Before decisions that affect production or several projects, ask the adviser via adviser_ask.'
-      if (role === 'executor') return 'You are an Executor in an orchestration project. Report progress and results to your Captain with executor_report. If you detect that you are repeating the same actions without progress, change your approach and try a different solution.'
+      if (role === 'executor') return 'You are an Executor in an orchestration project. Report progress and results to your Captain with executor_report — always include stage (analysis / edits / verification / done) and progress (0-100). If you detect that you are repeating the same actions without progress, change your approach and try a different solution.'
       if (role === 'adviser') return 'You are the Adviser — keeper of direction. You see projects but change nothing. Your work: compare facts with the decision log, notice drift, warn. You do not give orders, assign tasks, or touch membership. Tools: adviser_overview, adviser_memo, adviser_decisions.'
       return ''
     },
