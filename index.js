@@ -303,12 +303,28 @@ export async function apply(ctx, config) {
     try { agent.cancel({ kind: 'hook', reason }) } catch { /* disposed */ }
   }
 
-  function deliver(sessionId, text) {
-    const agent = liveAgent(sessionId)
-    if (!agent) return { ok: false, reason: 'target session is not live — open it (or resume it) first' }
+  const resumedAgents = new Map() // sessionId -> AgentHandle (resumed for delivery)
+  async function deliver(sessionId, text, liveOnly) {
+    let agent = liveAgent(sessionId)
+    let resumed = false
+    if (!agent) {
+      if (liveOnly) return { ok: false, reason: 'target session is not live' }
+      try {
+        const handle = await ctx.agents.resume({ resumeSessionId: sessionId })
+        agent = handle.agent
+        resumedAgents.set(sessionId, handle)
+        resumed = true
+      } catch (error) {
+        return { ok: false, reason: 'target session is not live and could not be resumed: ' + String(error) }
+      }
+    }
     try { agent.followup(relay(text)) } catch (error) { return { ok: false, reason: String(error) } }
-    return { ok: true, sessionId }
+    return { ok: true, sessionId, resumed }
   }
+  ctx.effect(() => async () => {
+    for (const handle of resumedAgents.values()) { try { await handle.dispose() } catch (e) { /* ignore */ } }
+    resumedAgents.clear()
+  })
 
   const notifyThrottle = new Map() // target sessionId -> last push timestamp
   function notifyUp(sessionId) {
@@ -331,7 +347,7 @@ export async function apply(ctx, config) {
     const now = Date.now()
     if (now - (notifyThrottle.get(target) ?? 0) < (cfg.realtimePushThrottleSec ?? 60) * 1000) return
     notifyThrottle.set(target, now)
-    deliver(target, `${label}: ${sessionId}. Pull the latest progress with captain_progress / director_report, then act.`)
+    deliver(target, `${label}: ${sessionId}. Pull the latest progress with captain_progress / director_report, then act.`, true)
   }
 
   function interrupt(sessionId, reason) {
@@ -790,7 +806,7 @@ export async function apply(ctx, config) {
         let recipient = null
         if (scope === 'global') recipient = state.directorSessionId ?? null
         else if (scope) { const p = projects.get(scope); recipient = p?.captainSessionId ?? null }
-        const delivered = recipient ? deliver(recipient, `[Adviser] ${kind}: ${title}\n\n${body}`) : { ok: false, reason: 'no recipient' }
+        const delivered = recipient ? await deliver(recipient, `[Adviser] ${kind}: ${title}\n\n${body}`) : { ok: false, reason: 'no recipient' }
         return { ok: true, id, delivered }
       }
       if (action === 'close') {
@@ -862,7 +878,7 @@ export async function apply(ctx, config) {
       if (!question) throw new Error('question is required')
       const targets = args.project_id ? [...(projects.get(args.project_id)?.adviserSessionIds ?? [])] : adviserIds()
       if (targets.length === 0) return { ok: false, reason: 'no adviser is designated' }
-      const delivered = targets.slice(0, 2).map(id => deliver(id, `[Admiral question] ${question}`))
+      const delivered = await Promise.all(targets.slice(0, 2).map(id => deliver(id, `[Admiral question] ${question}`)))
       return { ok: true, delivered }
     },
   )
@@ -1173,7 +1189,7 @@ export async function apply(ctx, config) {
           await projects.put(p.id, next)
           rebuildIndex()
         }
-        const delivered = deliver(hit.sessionId, args.task)
+        const delivered = await deliver(hit.sessionId, args.task)
         return { ok: true, reused: true, ...delivered, sessionId: hit.sessionId, matchedTitle: hit.title }
       }
       const cwd = p.cwd ?? caller.session.header.cwd
@@ -1278,7 +1294,7 @@ export async function apply(ctx, config) {
       const found = await findSessions(args.query, 1)
       if (found.ok && found.results.length > 0) {
         const hit = found.results[0]
-        return { ok: true, reused: true, ...deliver(hit.sessionId, args.task), sessionId: hit.sessionId, matchedTitle: hit.title }
+        return { ok: true, reused: true, ...await deliver(hit.sessionId, args.task), sessionId: hit.sessionId, matchedTitle: hit.title }
       }
       const cwd = args.workspace ?? caller.session.header.cwd
       const model = caller.model.current()
