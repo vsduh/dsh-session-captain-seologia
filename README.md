@@ -12,6 +12,8 @@ Within a project, one session is the **Captain** and the rest are **Executors**.
 
 **Local directory (easiest):** open **Plugins → Add plugin → local directory** in the Web GUI and select the `dsh-session-captain` folder (the one containing `package.json`).
 
+**From a GitHub release:** download the latest release asset (`dsh-session-captain-seologia-<version>.zip`), unzip it, then use **Plugins → Add plugin → local directory** on the unzipped folder.
+
 **Published package:** after `npm publish`, install it by name from the Plugins page or the Discover tab.
 
 ## Publish
