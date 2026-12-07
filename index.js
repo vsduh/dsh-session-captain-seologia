@@ -530,7 +530,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_project_create',
-    'Create a NEW orchestration project: one Captain session coordinates Executor sessions. The caller becomes Captain unless another session id is given. Reuses an existing project with the same name and Captain instead of creating a duplicate. To change the Captain of an existing project, use captain_project_update instead.',
+    'Create a project: one Captain coordinates Executors. Reuses a project with the same name and Captain.',
     { type: 'object', properties: {
       name: { type: 'string', description: 'Project name; defaults to the workspace title (a workspace is one project).' },
       cwd: { type: 'string', description: 'Workspace directory; defaults to the caller session directory.' },
@@ -592,7 +592,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_project_update',
-    'Update a project: rename, change Captain, replace Executor membership, or override settings. Changing the Captain moves the previous Captain to Executors (a project has one Captain at a time). A session may claim Captaincy for itself.',
+    'Update a project: rename, set Captain, replace Executor members, or override settings.',
     { type: 'object', properties: {
       project_id: { type: 'string' },
       name: { type: 'string' },
@@ -659,7 +659,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_set_director',
-    'Designate the workspace Admiral (Director) — the global commander over all project Captains and projects. Omit session_id to clear the designation.',
+    'Set the workspace Admiral (global commander over all projects). Omit session_id to clear.',
     { type: 'object', properties: { session_id: { type: 'string', description: 'Session id to designate Director; omit to clear.' } } },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_set_director')
@@ -709,7 +709,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_set_adviser',
-    'Designate or clear an Adviser (read-only keeper of direction). scope=global designates a workspace-wide adviser; scope=project requires project_id. The session is removed from project membership, and a Captain cannot become an adviser.',
+    'Set or clear a read-only Adviser. scope=global (all projects) or scope=project (needs project_id).',
     { type: 'object', properties: {
       session_id: { type: 'string' },
       scope: { type: 'string', enum: ['global', 'project'] },
@@ -727,7 +727,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'adviser_overview',
-    'Read-only snapshot of every harness workspace and project: projects, Captains, members, live/running, attempts, and open adviser memos. The adviser never changes state.',
+    'Read-only snapshot: every workspace, project, Captain, member, attempt, and open adviser memo.',
     { type: 'object', properties: { limit: { type: 'integer', description: 'Max members per project, 1..50; defaults to 20.' } } },
     async (args, exec) => {
       const caller = requireAgent(exec, 'adviser_overview')
@@ -770,7 +770,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'adviser_memo',
-    'Adviser memo channel: add a warning/question/answer/drift memo, list memos, or close one. A global adviser notifies the Admiral; a project adviser notifies the project Captain. Unsolicited warning/drift memos are limited to one per 6 hours per adviser.',
+    'Adviser memo: add a warning/question/answer/drift, list, or close. A global adviser notifies the Admiral; a project adviser notifies its Captain.',
     { type: 'object', properties: {
       action: { type: 'string', enum: ['add', 'list', 'close'], description: 'Defaults to list.' },
       kind: { type: 'string', enum: ['warning', 'question', 'answer', 'drift'] },
@@ -826,7 +826,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'adviser_decisions',
-    'Direction memory: add/list/update decision records (title, decision, rationale, owner, reviewAt, status). Stored in the plugin, never in the project repository.',
+    'Decision records: add/list/update (title, decision, rationale, owner, reviewAt, status).',
     { type: 'object', properties: {
       action: { type: 'string', enum: ['add', 'list', 'update'], description: 'Defaults to list.' },
       id: { type: 'string' },
@@ -869,7 +869,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'adviser_ask',
-    'Adviser (Admiral only): deliver a question to the adviser session(s) and start their turn; the adviser answers with adviser_memo kind=answer.',
+    'Ask the adviser a question (Admiral only); the adviser replies with an adviser_memo answer.',
     { type: 'object', properties: { question: { type: 'string' }, project_id: { type: 'string' } }, required: ['question'] },
     async (args, exec) => {
       const caller = requireAgent(exec, 'adviser_ask')
@@ -885,10 +885,10 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_list_sessions',
-    'List sessions in the workspace with their ids, titles, live state, and project role, so you can pick a Captain and Executors or discover sessions not yet in a project.',
+    'List workspace sessions (id, title, live, project role).',
     { type: 'object', properties: {
       cwd: { type: 'string', description: 'Workspace directory to list; defaults to the caller session directory.' },
-      limit: { type: 'integer', description: 'Max sessions to return, 1..200; defaults to 100.' },
+      limit: { type: 'integer', description: 'Max sessions to return, 1..200; defaults to 15.' },
       live_only: { type: 'boolean', description: 'Only sessions currently live.' },
       unassigned_only: { type: 'boolean', description: 'Only sessions not yet in any project (role "none").' },
       exclude_auto: { type: 'boolean', description: 'Exclude scheduled/automated sessions (daily briefs, audits).' },
@@ -897,7 +897,7 @@ export async function apply(ctx, config) {
       const caller = requireAgent(exec, 'captain_list_sessions')
       const sq = ctx.get('sessionQuery')
       if (!sq) return { ok: false, reason: 'session listing is unavailable in this deployment' }
-      const limit = args.limit ?? 100
+      const limit = args.limit ?? 15
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error('limit must be an integer from 1 through 200')
       const cwd = args.cwd ?? caller.session.header.cwd
       const records = await sq.listSessions()
@@ -924,7 +924,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_config',
-    'Read or change the plugin\'s global settings (time budgets, loop avoidance, attempt limits). Omit settings to read the current values. Changing an ordinary setting restarts the plugin.',
+    'Read or set plugin settings (time budgets, loop, attempts). Omit settings to read.',
     { type: 'object', properties: {
       settings: { type: 'object', additionalProperties: true, description: 'Partial settings to set, e.g. {"loopThreshold": 4, "avoidLooping": true}.' },
     } },
@@ -947,7 +947,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_status',
-    'Report the live status of a project: each Executor\'s activity, title, time budgets, attempts, and loop warnings.',
+    'Live project status: Executor activity, budgets, attempts, loop warnings.',
     { type: 'object', properties: { project_id: { type: 'string', description: 'Project id; defaults to any project where the caller is Captain.' } } },
     async (args, exec) => {
       const caller = requireAgent(exec, 'captain_status')
@@ -986,7 +986,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_progress',
-    'Show what each project member is doing: last assistant text, last tool call, and idle time, by reading recent session activity.',
+    'What each project member is doing: last text, last tool, idle time.',
     { type: 'object', properties: {
       project_id: { type: 'string', description: 'Project id; defaults to any project where the caller is Captain.' },
       limit: { type: 'integer', description: 'Max members to detail, 1..50; defaults to 15.' },
@@ -1053,7 +1053,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_message',
-    'Send a message to one of the project\'s sessions. The Captain messages Executors; the Admiral (Director) normally messages project Captains only — direct Executor contact is an emergency and requires emergency=true with a reason.',
+    'Send a message to a project session. The Captain messages Executors; the Admiral normally messages Captains only.',
     { type: 'object', properties: {
       project_id: { type: 'string' },
       target_session_id: { type: 'string' },
@@ -1115,7 +1115,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_redirect',
-    'Interrupt an Executor and inject a new instruction that replaces the previous approach. The Admiral normally redirects project Captains; a direct Executor redirect is an emergency and requires emergency=true.',
+    'Interrupt an Executor and inject a new instruction replacing the previous approach.',
     { type: 'object', properties: {
       target_session_id: { type: 'string' },
       instruction: { type: 'string' },
@@ -1148,7 +1148,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_find_sessions',
-    'Search existing sessions by a query (topic of prior work) to find sessions that already worked on a related task.',
+    'Search existing sessions by query (prior work topic).',
     { type: 'object', properties: {
       query: { type: 'string' },
       limit: { type: 'integer', description: 'Max results, 1..20; defaults to 8.' },
@@ -1164,7 +1164,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'captain_delegate',
-    'Assign a related task: find a session that already worked on the query topic and reuse it, or create a new, correctly named session when none exists. The assigned session is added to the project as an Executor and receives the task.',
+    'Assign a related task: reuse a matching session or create a named one, then add it as an Executor.',
     { type: 'object', properties: {
       project_id: { type: 'string' },
       query: { type: 'string', description: 'Topic of prior work used to find a reusable session.' },
@@ -1203,7 +1203,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'executor_report',
-    'Report progress or a result to the Captain of your project. Include stage and progress (0-100) so the Captain and the Admiral always see where the task is.',
+    'Report progress/result to the Captain. Include stage and progress (0-100).',
     { type: 'object', properties: {
       text: { type: 'string' },
       stage: { type: 'string', description: 'Current task stage, e.g. analysis / edits / verification / done.' },
@@ -1230,7 +1230,7 @@ export async function apply(ctx, config) {
       if (!owned.has(projectId)) throw new Error('caller is not an Executor of that project')
       const p = projects.get(projectId)
       if (!p) throw new Error('project not found')
-      return deliver(p.captainSessionId, `[Executor report]${args.stage ? ' [' + args.stage + ']' : ''}${typeof args.progress === 'number' ? ' (' + Math.round(args.progress) + '%)' : ''} ${args.text}`)
+      return deliver(p.captainSessionId, `[Executor report]${args.stage ? ' [' + args.stage + ']' : ''}${typeof args.progress === 'number' ? ' (' + Math.round(args.progress) + '%)' : ''} ${String(args.text).slice(0, 1500)}${String(args.text).length > 1500 ? ' … (truncated)' : ''}`)
     },
     whenExecutorOrAdviser,
   )
@@ -1239,7 +1239,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'director_report',
-    'Admiral report over EVERY harness workspace and every orchestration project: workspace paths, per-project Captains and members, live/running state, attempts, and loop warnings.',
+    'Admiral report: every workspace and project, Captains, members, live state, attempts, loop warnings.',
     { type: 'object', properties: {} },
     async () => {
       const registry = ctx.get('workspaceRegistry')
@@ -1282,7 +1282,7 @@ export async function apply(ctx, config) {
 
   registerTool(
     'director_delegate',
-    'Admiral global find-or-create: search every session by query; reuse a matching session or create a new, named session in the chosen harness workspace, then assign the task. Defaults to the Admiral\'s own directory.',
+    'Admiral find-or-create: search all sessions by query; reuse or create in a workspace, then assign the task.',
     { type: 'object', properties: {
       query: { type: 'string' },
       task: { type: 'string' },
@@ -1610,7 +1610,7 @@ export async function apply(ctx, config) {
     text: ({ agent }) => {
       const role = roleOf(agent?.id)
       if (role === 'captain') return 'You are the Captain of an orchestration project. Use captain_status, captain_message, captain_interrupt, captain_redirect, captain_find_sessions, and captain_delegate to monitor and control your Executor sessions. Wait for Executor results before finalising the project outcome.'
-      if (role === 'director') return 'You are the workspace Admiral (the global commander over ALL harness workspaces and their projects). Use director_report to see every workspace with its projects and Captains, director_delegate (with the workspace path) to assign work anywhere, and captain_message/captain_redirect to talk to a project Captain. Do NOT contact Executor sessions directly in normal operation — Executors report to their Captain. Direct Executor contact is allowed only in emergencies: (a) the project has no Captain or the Captain is not live, (b) the Captain has been unresponsive for more than 10 minutes, (c) a safety-critical or irreversible action is imminent, (d) the Captain explicitly escalates to you. In those cases set emergency=true and pass a short reason; otherwise always route through the Captain. Before decisions that affect production or several projects, ask the adviser via adviser_ask.'
+      if (role === 'director') return 'You are the workspace Admiral: commander over ALL projects and their Captains. Use director_report to see every workspace and project, director_delegate (with the workspace path) to assign work anywhere, and captain_message/captain_redirect to talk to a Captain. Do NOT contact Executors directly except in an emergency (no/unresponsive Captain, imminent irreversible action, or explicit escalation) — then set emergency=true with a short reason. Before production or cross-project decisions, ask the adviser via adviser_ask.'
       if (role === 'executor') return 'You are an Executor in an orchestration project. Report progress and results to your Captain with executor_report — always include stage (analysis / edits / verification / done) and progress (0-100). If you detect that you are repeating the same actions without progress, change your approach and try a different solution.'
       if (role === 'adviser') return 'You are the Adviser — keeper of direction. You see projects but change nothing. Your work: compare facts with the decision log, notice drift, warn. You do not give orders, assign tasks, or touch membership. Tools: adviser_overview, adviser_memo, adviser_decisions.'
       return ''
