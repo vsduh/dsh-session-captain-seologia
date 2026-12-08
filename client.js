@@ -283,7 +283,7 @@ window.__ModuleLoader__.load({
           if (!alive || !d || !d.ok || !d.settings) return;
           setS({ language: d.settings.language || 'auto', theme: d.settings.hierarchyTheme || 'maritime', familyChild: d.settings.familyChild || 'random' });
         }
-        fetchConfigShared(false).then(apply).catch(() => {});
+        fetchConfigShared(true).then(apply).catch(() => {});
         const onChange = () => {
           function attempt(n) {
             fetchConfigShared(true).then(d => {
