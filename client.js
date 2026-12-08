@@ -428,6 +428,11 @@ window.__ModuleLoader__.load({
     const LANG_OPTIONS = Object.keys(LANGUAGE_NAMES).map(code => ({ value: code, fallback: LANGUAGE_NAMES[code] }));
     const CONFIG_FIELDS = [
       { key: 'language', label: 'Language', kind: 'select', options: LANG_OPTIONS },
+      { key: 'tokenStrategy', label: 'Token strategy', kind: 'select', options: [
+        { value: 'economy', labelKey: 'tokEconomy', fallback: 'Token economy', noteKey: 'tokEconomyNote', note: 'Shorter budgets, realtime push off, tighter loop limits: fewer wasted tokens and no idle ping-pong.' },
+        { value: 'standard', labelKey: 'tokStandard', fallback: 'Standard', noteKey: 'tokStandardNote', note: 'Balanced budgets, realtime push on, normal loop detection.' },
+        { value: 'deep', labelKey: 'tokDeep', fallback: 'Deep reflection', noteKey: 'tokDeepNote', note: 'Longer budgets and more room for analysis; costs more tokens.' },
+      ] },
       { key: 'hierarchyTheme', label: 'Hierarchy theme', kind: 'select', options: [
         { value: 'maritime', labelKey: 'themeMaritime', fallback: 'Maritime' },
         { value: 'military', labelKey: 'themeMilitary', fallback: 'Military' },
@@ -504,7 +509,7 @@ window.__ModuleLoader__.load({
             ? h('input', { type: 'checkbox', className: 'sc-check', checked: !!values[f.key], onChange: e => setField(f.key, e.target.checked, 'boolean') })
             : f.kind === 'select'
               ? h('select', { className: 'sc-input sc-select', value: values[f.key] ?? '', onChange: e => setField(f.key, e.target.value, 'select') },
-                  f.options.map(o => h('option', { key: o.value, value: o.value }, tr(t, o.labelKey, o.fallback))))
+                  f.options.map(o => h('option', { key: o.value, value: o.value, title: o.noteKey ? tr(t, o.noteKey, o.note) : undefined }, tr(t, o.labelKey, o.fallback))))
               : h('input', { type: 'number', className: 'sc-input', value: values[f.key] ?? '', onChange: e => setField(f.key, e.target.value, 'number') })))),
         h('div', { className: 'sc-actions' }, h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: save }, tr(t, 'saveLabel', 'Save settings'))),
         notice ? h('p', { className: 'sc-notice' }, notice) : null,

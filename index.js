@@ -33,6 +33,7 @@ const DEFAULTS = {
   familyChild: 'random',
   realtimePush: true,
   realtimePushThrottleSec: 30,
+  tokenStrategy: 'standard',
 }
 
 /** Selectable hierarchy themes (role labels are rendered in the client). */
@@ -282,16 +283,17 @@ export async function apply(ctx, config) {
 
   function budgetFor(sessionId) {
     const role = roleOf(sessionId)
+    const mult = { economy: 0.5, standard: 1, deep: 1.5 }[cfg.tokenStrategy] ?? 1
     if (role === 'executor') {
       return {
-        attemptMs: (cfg.executorAttemptBudgetMinutes ?? 10) * 60000,
-        sessionMs: (cfg.executorSessionBudgetMinutes ?? 120) * 60000,
+        attemptMs: (cfg.executorAttemptBudgetMinutes ?? 10) * 60000 * mult,
+        sessionMs: (cfg.executorSessionBudgetMinutes ?? 120) * 60000 * mult,
       }
     }
     if (role === 'captain' || role === 'director' || role === 'adviser') {
       return {
-        attemptMs: (cfg.captainAttemptBudgetMinutes ?? 20) * 60000,
-        sessionMs: (cfg.captainSessionBudgetMinutes ?? 240) * 60000,
+        attemptMs: (cfg.captainAttemptBudgetMinutes ?? 20) * 60000 * mult,
+        sessionMs: (cfg.captainSessionBudgetMinutes ?? 240) * 60000 * mult,
       }
     }
     return null
