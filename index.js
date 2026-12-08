@@ -176,6 +176,7 @@ export async function apply(ctx, config) {
     textChains: new WeakMap(), // agent -> { key, count }
     attempts: new Map(), // sessionId -> count
     approachChanges: new Map(), // sessionId -> count
+    budgetNotified: new Set(), // sessionId -> "total time budget" nudge already sent (once per session, else it loops on every idle)
     attemptStart: new Map(), // sessionId -> { startedAt }
     timers: new Map(), // sessionId -> { attempt, hard, startedAt }
     sessionRunMs: new Map(), // sessionId -> cumulative ms
@@ -1649,7 +1650,10 @@ export async function apply(ctx, config) {
         const attempts = (state.attempts.get(id) ?? 0) + 1
         state.attempts.set(id, attempts)
         if (total >= budget.sessionMs) {
-          steer(agent, 'Your total time budget for this task is exhausted. Deliver your current result and stop.', 'session time budget reached')
+          if (!state.budgetNotified.has(id)) {
+            state.budgetNotified.add(id)
+            steer(agent, 'Your total time budget for this task is exhausted. Deliver your current result and stop.', 'session time budget reached')
+          }
         } else if (attempts >= (cfg.maxAttempts ?? 5)) {
           const changes = state.approachChanges.get(id) ?? 0
           if (changes < (cfg.maxApproachChanges ?? 2)) {
