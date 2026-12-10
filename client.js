@@ -684,7 +684,7 @@ window.__ModuleLoader__.load({
         load();
         const onChange = () => { if (alive) load() };
         if (typeof window !== 'undefined') window.addEventListener(CHANGED_EVENT, onChange);
-        const timer = setInterval(() => { if (alive) load() }, 15000);
+        const timer = setInterval(() => { if (alive && !document.hidden) load() }, 15000);
         return () => { alive = false; if (typeof window !== 'undefined') window.removeEventListener(CHANGED_EVENT, onChange); clearInterval(timer) };
       }, [props.sessionId]);
       if (!p || p.role === 'none') return null;
@@ -707,7 +707,7 @@ window.__ModuleLoader__.load({
         load();
         const onChange = () => { if (alive) load() };
         if (typeof window !== 'undefined') window.addEventListener(CHANGED_EVENT, onChange);
-        const timer = setInterval(() => { if (alive) load() }, 20000);
+        const timer = setInterval(() => { if (alive && !document.hidden) load() }, 20000);
         return () => { alive = false; if (typeof window !== 'undefined') window.removeEventListener(CHANGED_EVENT, onChange); clearInterval(timer) };
       }, [props.sessionId]);
       if (!p || p.role === 'none') return null;
@@ -740,7 +740,7 @@ window.__ModuleLoader__.load({
           fetch('/session-captain/overview').then(r => r.json()).then(d => { if (alive && d && d.ok) setData(d) }).catch(() => {});
         }
         load();
-        const timer = setInterval(() => { if (alive) load() }, 20000);
+        const timer = setInterval(() => { if (alive && !document.hidden) load() }, 20000);
         return () => { alive = false; clearInterval(timer) };
       }, []);
       if (!data || !data.projects || data.projects.length === 0) return null;
