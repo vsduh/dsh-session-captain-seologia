@@ -261,7 +261,7 @@ window.__ModuleLoader__.load({
       const now = Date.now();
       if (!force && CFG_CACHE && now - CFG_AT < 30000) return { ok: true, settings: CFG_CACHE };
       try {
-        const d = await (await fetch('/session-captain/config')).json();
+        const d = await (await fetch('/session-captain/config', { signal: AbortSignal.timeout(10000) })).json();
         if (d && d.ok && d.settings) { CFG_CACHE = d.settings; CFG_AT = now; }
         return d;
       } catch (e) { return null; }
@@ -270,7 +270,7 @@ window.__ModuleLoader__.load({
       const now = Date.now();
       if (!force && STATE_CACHE && now - STATE_AT < 30000) return STATE_CACHE;
       try {
-        const d = await (await fetch('/session-captain/state')).json();
+        const d = await (await fetch('/session-captain/state', { signal: AbortSignal.timeout(10000) })).json();
         if (d && d.ok) { STATE_CACHE = d; STATE_AT = now; }
         return d;
       } catch (e) { return null; }
