@@ -452,7 +452,11 @@ window.__ModuleLoader__.load({
       { key: 'loopThreshold', label: 'Loop threshold', kind: 'number' },
       { key: 'maxApproachChanges', label: 'Max approach changes', kind: 'number' },
       { key: 'maxAttempts', label: 'Max attempts', kind: 'number' },
-      { key: 'realtimePush', label: 'Realtime push', kind: 'boolean' },
+      { key: 'realtimePush', label: 'Realtime push', kind: 'select', options: [
+        { value: 'selective', labelKey: 'pushSelective', fallback: 'Selective (skip when owner talks directly)' },
+        { value: 'true', labelKey: 'pushTrue', fallback: 'Always' },
+        { value: 'false', labelKey: 'pushFalse', fallback: 'Off' },
+      ] },
       { key: 'realtimePushThrottleSec', label: 'Realtime push throttle (seconds)', kind: 'number' },
     ];
     function ConfigForm(props) {

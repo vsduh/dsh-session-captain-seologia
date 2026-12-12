@@ -31,7 +31,7 @@ const DEFAULTS = {
   hierarchyTheme: 'maritime',
   language: 'auto',
   familyChild: 'random',
-  realtimePush: true,
+  realtimePush: 'selective',
   realtimePushThrottleSec: 30,
   tokenStrategy: 'standard',
 }
@@ -176,6 +176,7 @@ export async function apply(ctx, config) {
     loopChains: new WeakMap(), // agent -> { key, count }
     textChains: new WeakMap(), // agent -> { key, count }
     attempts: new Map(), // sessionId -> count
+    ownerDirect: new Map(), // sessionId -> last turn was started by a human message
     approachChanges: new Map(), // sessionId -> count
     budgetNotified: new Set(), // sessionId -> "total time budget" nudge already sent (once per session, else it loops on every idle)
     attemptStart: new Map(), // sessionId -> { startedAt }
@@ -347,6 +348,8 @@ export async function apply(ctx, config) {
       label = 'Captain finished a turn'
     }
     if (!target || target === sessionId) return
+    // selective: do not disturb the Admiral when the owner is talking to them directly.
+    if (cfg.realtimePush === 'selective' && state.ownerDirect.get(target)) return
     const now = Date.now()
     if (now - (notifyThrottle.get(target) ?? 0) < (cfg.realtimePushThrottleSec ?? 60) * 1000) return
     notifyThrottle.set(target, now)
@@ -1673,8 +1676,11 @@ export async function apply(ctx, config) {
     if (messages.some(m => m.source?.kind === 'user')) {
       state.attempts.delete(agent.id)
       state.approachChanges.delete(agent.id)
+      state.ownerDirect.set(agent.id, true)
       state.loopChains.delete(agent)
       state.textChains.delete(agent)
+    } else {
+      state.ownerDirect.set(agent.id, false)
     }
     return next()
   })
