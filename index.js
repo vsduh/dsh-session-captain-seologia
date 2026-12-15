@@ -324,7 +324,13 @@ export async function apply(ctx, config) {
     if (!agent) {
       if (liveOnly) return { ok: false, reason: 'target session is not live' }
       try {
-        const handle = await ctx.agents.resume({ resumeSessionId: sessionId })
+        const presets = ctx.get('agentPresets')
+        const handle = await ctx.agents.resume({
+          resumeSessionId: sessionId,
+          ...(presets ? { setup: async (agentCtx, agent) => {
+            try { await presets.mount(agentCtx, presets.presetForSession(agent.session) ?? undefined) } catch { /* preset unavailable */ }
+          } } : {}),
+        })
         agent = handle.agent
         resumedAgents.set(sessionId, handle)
         resumed = true
