@@ -14,6 +14,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import https from 'node:https'
 
 // ---------------------------------------------------------------------------
 // Configuration defaults (the patch `config` is passed through unvalidated)
@@ -34,6 +35,15 @@ const DEFAULTS = {
   realtimePush: 'selective',
   realtimePushThrottleSec: 30,
   tokenStrategy: 'standard',
+  maxEnabled: false,
+  maxToken: '',
+  maxAllowedUsers: '',
+  maxSessionId: '',
+  tgEnabled: false,
+  tgToken: '',
+  tgAllowedUsers: '',
+  tgSessionId: '',
+  channelAck: true,
 }
 
 /** Selectable hierarchy themes (role labels are rendered in the client). */
@@ -331,6 +341,147 @@ export async function apply(ctx, config) {
   })
 
   const notifyThrottle = new Map() // target sessionId -> last push timestamp
+
+  // ---- External chat channels: MAX and Telegram (configured in the plugin GUI) ----
+  const channelLoops = new Map() // 'max' | 'tg' -> { stop }
+  const channelAnswers = new Map() // sessionId -> accumulated assistant text
+  const channelChats = new Map() // sessionId -> { channel, chatId }
+
+  function httpsJson(method, urlStr, headers, body) {
+    return new Promise((resolve, reject) => {
+      let url
+      try { url = new URL(urlStr) } catch (e) { reject(e); return }
+      const payload = body === undefined ? null : JSON.stringify(body)
+      const req = https.request(url, {
+        method,
+        headers: {
+          ...(headers ?? {}),
+          ...(payload ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } : {}),
+        },
+        rejectUnauthorized: false,
+        timeout: 60000,
+      }, (res) => {
+        let data = ''
+        res.setEncoding('utf8')
+        res.on('data', (c) => { data += c })
+        res.on('end', () => {
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            try { resolve(data ? JSON.parse(data) : {}) } catch { reject(new Error('bad JSON from channel')) }
+          } else reject(new Error('HTTP ' + res.statusCode + ' ' + data.slice(0, 200)))
+        })
+      })
+      req.on('error', reject)
+      req.on('timeout', () => { req.destroy(new Error('channel request timeout')) })
+      if (payload) req.write(payload)
+      req.end()
+    })
+  }
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms))
+  const parseIdList = (raw) => String(raw ?? '').split(/[,\s]+/).map(s => s.trim()).filter(Boolean)
+  const sendMax = (token, chatId, text) => httpsJson('POST', 'https://platform-api2.max.ru/messages?chat_id=' + encodeURIComponent(chatId), { Authorization: token }, { text: String(text).slice(0, 4000) })
+  const sendTg = (token, chatId, text) => httpsJson('POST', 'https://api.telegram.org/bot' + token + '/sendMessage', {}, { chat_id: chatId, text: String(text).slice(0, 4000) })
+  function channelTarget(channel) {
+    return (channel === 'max' ? cfg.maxSessionId : cfg.tgSessionId) || state.directorSessionId || null
+  }
+  async function channelSend(channel, chatId, text) {
+    const token = String((channel === 'max' ? cfg.maxToken : cfg.tgToken) ?? '').trim()
+    if (!token) return
+    if (channel === 'max') return sendMax(token, chatId, text)
+    return sendTg(token, chatId, text)
+  }
+  async function acceptFromChannel(channel, chatId, text) {
+    const targetId = channelTarget(channel)
+    if (!targetId) throw new Error('не назначена сессия-адресат (укажи sessionId в настройках или назначь Адмирала)')
+    const res = await deliver(targetId, text, false)
+    if (!res.ok) throw new Error(res.reason)
+    channelChats.set(targetId, { channel, chatId })
+    if (cfg.channelAck !== false) {
+      const estMin = Math.min(5, Math.max(1, Math.round((45 + Math.ceil(text.length / 200) * 15) / 60)))
+      const eta = estMin <= 1 ? '1–2 мин' : '≈' + estMin + ' мин'
+      await channelSend(channel, chatId, '✅ Вопрос принял. Ориентировочно ' + eta + ' на обработку — ответ пришлю сюда же.')
+    }
+  }
+  function startChannel(channel) {
+    if (channelLoops.has(channel)) return
+    const token = String((channel === 'max' ? cfg.maxToken : cfg.tgToken) ?? '').trim()
+    if (!token) return
+    const allowed = parseIdList(channel === 'max' ? cfg.maxAllowedUsers : cfg.tgAllowedUsers)
+    let stopped = false
+    channelLoops.set(channel, { stop: () => { stopped = true } })
+    ;(async () => {
+      let marker = null
+      let offset = null
+      while (!stopped) {
+        try {
+          if (channel === 'max') {
+            const d = await httpsJson('GET', 'https://platform-api2.max.ru/updates?timeout=30&limit=20' + (marker ? '&marker=' + marker : ''), { Authorization: token })
+            if (d.marker) marker = d.marker
+            for (const u of d.updates ?? []) {
+              if (u.update_type === 'bot_started') {
+                if (u.chat_id) await sendMax(token, u.chat_id, 'Привет! Бот на связи. Напиши вопрос — отвечу из DSH.')
+                continue
+              }
+              if (u.update_type !== 'message_created' || !u.message) continue
+              const text = u.message.body?.text
+              if (!text) continue
+              const uid = u.message.sender?.user_id
+              const chatId = u.message.recipient?.chat_id ?? u.chat_id
+              if (allowed.length && !allowed.includes(String(uid))) continue
+              try { await acceptFromChannel('max', chatId, text) }
+              catch (e) { if (chatId) await sendMax(token, chatId, 'DSH: ' + String(e).slice(0, 200)).catch(() => {}) }
+            }
+          } else {
+            const q = 'https://api.telegram.org/bot' + token + '/getUpdates?timeout=30' + (offset !== null ? '&offset=' + offset : '')
+            const d = await httpsJson('GET', q)
+            if (d.ok === false) throw new Error(d.description || 'telegram error')
+            for (const u of d.result ?? []) {
+              offset = u.update_id + 1
+              const m = u.message
+              if (!m || !m.chat || typeof m.text !== 'string') continue
+              const uid = m.from?.id
+              if (allowed.length && !allowed.includes(String(uid))) continue
+              try { await acceptFromChannel('tg', m.chat.id, m.text) }
+              catch (e) { await sendTg(token, m.chat.id, 'DSH: ' + String(e).slice(0, 200)).catch(() => {}) }
+            }
+          }
+        } catch (e) {
+          await sleep(2000)
+        }
+      }
+    })().catch(() => {})
+  }
+  function stopChannel(channel) {
+    const loop = channelLoops.get(channel)
+    if (loop) { loop.stop(); channelLoops.delete(channel) }
+  }
+  function startChannels() {
+    if (cfg.maxEnabled === true) startChannel('max')
+    if (cfg.tgEnabled === true) startChannel('tg')
+  }
+  startChannels()
+  ctx.effect(() => () => {
+    for (const loop of channelLoops.values()) loop.stop()
+    channelLoops.clear()
+    channelAnswers.clear()
+    channelChats.clear()
+  })
+  ctx.on('agent/assistant-stream', ({ agent, frame }) => {
+    if (!frame) return
+    if (frame.type === 'start') { channelAnswers.set(agent.id, ''); return }
+    if (frame.type === 'chunk' && frame.chunk?.type === 'text-delta') {
+      channelAnswers.set(agent.id, (channelAnswers.get(agent.id) ?? '') + (frame.chunk.text ?? ''))
+    }
+  })
+  ctx.on('agent/status', ({ agent, status }) => {
+    if (status !== 'idle') return
+    const dest = channelChats.get(agent.id)
+    if (!dest) return
+    const text = (channelAnswers.get(agent.id) ?? '').trim()
+    channelAnswers.delete(agent.id)
+    if (!text) return
+    channelSend(dest.channel, dest.chatId, text).catch(() => {})
+  })
+
   function notifyUp(sessionId) {
     if (!cfg.realtimePush) return
     const role = roleOf(sessionId)
@@ -1382,10 +1533,45 @@ export async function apply(ctx, config) {
         }
         try {
           await editor.edit(entry, current => ({ ...current, ...changes }))
+          for (const [key, value] of Object.entries(changes)) cfg[key] = value
+          if (['maxEnabled', 'tgEnabled', 'maxToken', 'tgToken', 'maxAllowedUsers', 'tgAllowedUsers', 'maxSessionId', 'tgSessionId'].some(k => k in changes)) {
+            stopChannel('max')
+            stopChannel('tg')
+            startChannels()
+          }
           sendJson(res, 200, { ok: true, applied: true, settings: changes })
         } catch (error) {
           sendJson(res, 500, { ok: false, reason: String(error) })
         }
+      },
+    }))
+
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: '/session-captain/channels',
+      handler: async (req, res) => {
+        if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
+        if (req.method !== 'POST') { sendJson(res, 405, { ok: false, reason: 'method not allowed' }); return }
+        let parsed
+        try { parsed = JSON.parse((await readBody(req)) || '{}') } catch { sendJson(res, 400, { ok: false, reason: 'invalid json' }); return }
+        const channel = parsed?.channel === 'max' ? 'max' : (parsed?.channel === 'tg' ? 'tg' : null)
+        if (!channel) { sendJson(res, 400, { ok: false, reason: 'channel must be max or tg' }); return }
+        const enable = parsed?.action === 'enable'
+        const tokenKey = channel === 'max' ? 'maxToken' : 'tgToken'
+        const enabledKey = channel === 'max' ? 'maxEnabled' : 'tgEnabled'
+        if (enable && !String(cfg[tokenKey] ?? '').trim()) {
+          sendJson(res, 400, { ok: false, reason: 'сначала укажи токен бота и сохрани настройки' })
+          return
+        }
+        const editor = ctx.get('configEditor')
+        if (editor && entry !== undefined) {
+          try { await editor.edit(entry, current => ({ ...current, [enabledKey]: enable })) }
+          catch (error) { sendJson(res, 500, { ok: false, reason: String(error) }); return }
+        }
+        cfg[enabledKey] = enable
+        if (enable) startChannel(channel)
+        else stopChannel(channel)
+        sendJson(res, 200, { ok: true, channel, enabled: enable })
       },
     }))
 

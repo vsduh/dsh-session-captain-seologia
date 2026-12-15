@@ -458,6 +458,15 @@ window.__ModuleLoader__.load({
         { value: 'false', labelKey: 'pushFalse', fallback: 'Off' },
       ] },
       { key: 'realtimePushThrottleSec', label: 'Realtime push throttle (seconds)', kind: 'number' },
+      { key: 'maxEnabled', label: 'MAX-канал', kind: 'boolean' },
+      { key: 'maxToken', label: 'Токен бота MAX', kind: 'secret' },
+      { key: 'maxAllowedUsers', label: 'ID пользователей MAX (через запятую)', kind: 'text' },
+      { key: 'maxSessionId', label: 'MAX: сессия-адресат (пусто = Адмирал)', kind: 'text' },
+      { key: 'tgEnabled', label: 'Telegram-канал', kind: 'boolean' },
+      { key: 'tgToken', label: 'Токен бота Telegram', kind: 'secret' },
+      { key: 'tgAllowedUsers', label: 'ID пользователей Telegram (через запятую)', kind: 'text' },
+      { key: 'tgSessionId', label: 'Telegram: сессия-адресат (пусто = Адмирал)', kind: 'text' },
+      { key: 'channelAck', label: 'Подтверждение приёма с ETA', kind: 'boolean' },
     ];
     function ConfigForm(props) {
       const t = props.t;
@@ -479,14 +488,14 @@ window.__ModuleLoader__.load({
         setNotice(null);
         setValues(v => ({ ...(v || {}), [key]: kind === 'boolean' ? !!raw : raw }));
       }
-      function save() {
-        if (!values) return;
+      function buildPayload() {
+        if (!values) return null;
         const payload = {};
         for (const f of CONFIG_FIELDS) {
           const v = values[f.key];
           if (f.kind === 'number') {
             const n = Number(v);
-            if (!Number.isFinite(n) || n < 1) { setError(f.key + ' must be a positive number'); return; }
+            if (!Number.isFinite(n) || n < 1) { setError(f.key + ' must be a positive number'); return null; }
             payload[f.key] = n;
           } else if (f.kind === 'boolean') {
             payload[f.key] = !!v;
@@ -494,14 +503,39 @@ window.__ModuleLoader__.load({
             payload[f.key] = String(v ?? '');
           }
         }
+        return payload;
+      }
+      function save() {
+        const payload = buildPayload();
+        if (!payload) return;
         setError(null);
-        fetch('/session-captain/config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ settings: payload }) })
-          .then(r => r.json()).then(data => {
-            if (data && data.ok) {
-              setNotice(tr(t, 'savedLabel', 'Saved. The plugin reloads to apply the new settings.'));
-              try { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(CHANGED_EVENT)); } catch (e) { /* ignore */ }
-            } else setError((data && data.reason) || 'save failed');
-          }).catch(err => setError(String(err)));
+        postConfig(payload).then(ok => { if (!ok) return; setNotice(tr(t, 'savedLabel', 'Saved. The plugin reloads to apply the new settings.')); })
+      }
+      async function postConfig(payload) {
+        try {
+          const r = await fetch('/session-captain/config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ settings: payload }) });
+          const data = await r.json();
+          if (data && data.ok) { try { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(CHANGED_EVENT)); } catch (e) { /* ignore */ } return true; }
+          setError((data && data.reason) || 'save failed');
+          return false;
+        } catch (err) { setError(String(err)); return false; }
+      }
+      async function toggleChannel(channel) {
+        if (!values) return;
+        const enabled = !!values[channel + 'Enabled'];
+        setError(null); setNotice(null);
+        const payload = buildPayload();
+        if (!payload) return;
+        if (!(await postConfig(payload))) return;
+        try {
+          const r = await fetch('/session-captain/channels', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ channel, action: enabled ? 'disable' : 'enable' }) });
+          const data = await r.json();
+          if (data && data.ok) {
+            setValues(v => ({ ...(v || {}), [channel + 'Enabled']: !!data.enabled }));
+            setNotice((channel === 'max' ? 'MAX' : 'Telegram') + ': ' + (data.enabled ? 'активирован' : 'деактивирован'));
+            try { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(CHANGED_EVENT)); } catch (e) { /* ignore */ }
+          } else setError((data && data.reason) || 'channel failed');
+        } catch (err) { setError(String(err)); }
       }
       if (loading) return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, tr(t, 'settingsTitle', 'Settings')), h('p', { className: 'sc-fade' }, tr(t, 'loadingLabel', 'Loading…')));
       if (!values) return h('div', { className: 'sc-block' }, h('h2', { className: 'sc-h2' }, tr(t, 'settingsTitle', 'Settings')), h('p', { className: 'sc-fade' }, tr(t, 'unavailableLabel', 'Settings are managed by the captain_config tool. ') + (error || '')));
@@ -514,8 +548,13 @@ window.__ModuleLoader__.load({
             : f.kind === 'select'
               ? h('select', { className: 'sc-input sc-select', value: values[f.key] ?? '', onChange: e => setField(f.key, e.target.value, 'select') },
                   f.options.map(o => h('option', { key: o.value, value: o.value, title: o.noteKey ? tr(t, o.noteKey, o.note) : undefined }, tr(t, o.labelKey, o.fallback))))
-              : h('input', { type: 'number', className: 'sc-input', value: values[f.key] ?? '', onChange: e => setField(f.key, e.target.value, 'number') })))),
-        h('div', { className: 'sc-actions' }, h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: save }, tr(t, 'saveLabel', 'Save settings'))),
+              : f.kind === 'number'
+                ? h('input', { type: 'number', className: 'sc-input', value: values[f.key] ?? '', onChange: e => setField(f.key, e.target.value, 'number') })
+                : h('input', { type: f.kind === 'secret' ? 'password' : 'text', className: 'sc-input', value: values[f.key] ?? '', autoComplete: 'off', onChange: e => setField(f.key, e.target.value, f.kind) })))),
+        h('div', { className: 'sc-actions' },
+          h('button', { type: 'button', className: 'sc-btn sc-btn-primary', onClick: save }, tr(t, 'saveLabel', 'Save settings')),
+          h('button', { type: 'button', className: 'sc-btn', onClick: () => toggleChannel('max') }, (values.maxEnabled ? 'Деактивировать MAX' : 'Активировать MAX')),
+          h('button', { type: 'button', className: 'sc-btn', onClick: () => toggleChannel('tg') }, (values.tgEnabled ? 'Деактивировать Telegram' : 'Активировать Telegram'))),
         notice ? h('p', { className: 'sc-notice' }, notice) : null,
         error ? h('p', { className: 'sc-error' }, error) : null);
     }
