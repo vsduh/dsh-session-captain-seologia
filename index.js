@@ -473,6 +473,48 @@ export async function apply(ctx, config) {
     channelAnswers.clear()
     channelPending.clear()
   })
+  // Keep the Admiral (and channel target sessions) announced to GUI clients.
+  // Resuming a session emits `api-session/added`; a row that vanished because
+  // some dispose removed the live agent comes back. Plugin-resumed agents are
+  // never disposed by this plugin (see the cleanup above).
+  function visibilityTargets() {
+    const ids = new Set()
+    if (state.directorSessionId) ids.add(state.directorSessionId)
+    if (cfg.maxSessionId) ids.add(cfg.maxSessionId)
+    if (cfg.tgSessionId) ids.add(cfg.tgSessionId)
+    return [...ids]
+  }
+  async function ensureAnnounced(sessionId) {
+    if (!sessionId || liveAgent(sessionId)) return false
+    try {
+      const presets = ctx.get('agentPresets')
+      const handle = await ctx.agents.resume({
+        resumeSessionId: sessionId,
+        ...(presets ? { setup: async (agentCtx, revived) => {
+          try { await presets.mount(agentCtx, presets.presetForSession(revived.session) ?? undefined) } catch { /* preset unavailable */ }
+        } } : {}),
+      })
+      resumedAgents.set(sessionId, handle)
+      return true
+    } catch {
+      return false
+    }
+  }
+  ctx.on('session/disposed', (session) => {
+    const id = session?.id
+    if (!id || !visibilityTargets().includes(id)) return
+    setTimeout(() => { ensureAnnounced(id).catch(() => {}) }, 1200)
+  })
+  const visibilityTimer = setInterval(() => {
+    for (const id of visibilityTargets()) ensureAnnounced(id).catch(() => {})
+  }, 60000)
+  visibilityTimer.unref?.()
+  ctx.effect(() => () => clearInterval(visibilityTimer))
+  const visibilityStartup = setTimeout(() => {
+    for (const id of visibilityTargets()) ensureAnnounced(id).catch(() => {})
+  }, 1500)
+  visibilityStartup.unref?.()
+  ctx.effect(() => () => clearTimeout(visibilityStartup))
   ctx.on('agent/assistant-stream', ({ agent, frame }) => {
     if (!frame) return
     if (frame.type === 'start') { channelAnswers.set(agent.id, ''); return }
