@@ -1586,6 +1586,27 @@ export async function apply(ctx, config) {
 
     ctx.effect(() => webServer.register({
       kind: 'exact',
+      path: '/session-captain/session-unarchive',
+      handler: async (req, res) => {
+        if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
+        if (req.method !== 'POST') { sendJson(res, 405, { ok: false, reason: 'method not allowed' }); return }
+        let parsed
+        try { parsed = JSON.parse((await readBody(req)) || '{}') } catch { sendJson(res, 400, { ok: false, reason: 'invalid json' }); return }
+        const sessionId = parsed?.sessionId
+        if (!sessionId || typeof sessionId !== 'string') { sendJson(res, 400, { ok: false, reason: 'sessionId is required' }); return }
+        const registry = ctx.get('workspaceRegistry')
+        if (!registry) { sendJson(res, 500, { ok: false, reason: 'workspaceRegistry unavailable' }); return }
+        try {
+          await registry.unarchiveSession(sessionId)
+          sendJson(res, 200, { ok: true, sessionId })
+        } catch (error) {
+          sendJson(res, 500, { ok: false, reason: String(error) })
+        }
+      },
+    }))
+
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
       path: '/session-captain/state',
       handler: (req, res) => {
         if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
