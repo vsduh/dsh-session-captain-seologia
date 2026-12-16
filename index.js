@@ -1586,6 +1586,28 @@ export async function apply(ctx, config) {
 
     ctx.effect(() => webServer.register({
       kind: 'exact',
+      path: '/session-captain/diag',
+      handler: async (req, res) => {
+        if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
+        const id = 'session-61911fc0-c6e8-4fb0-b953-f761b55e5249'
+        const out = { ok: true }
+        try {
+          const access = ctx.get('remoteAccess')
+          out.access = access ? !!access.allows({ kind: 'session', id }) : 'no-service'
+        } catch (e) { out.accessErr = String(e) }
+        try {
+          const sq = ctx.get('sessionQuery')
+          const records = await sq.listSessions()
+          const rec = records.find(r => r.header.id === id)
+          out.recordCount = records.length
+          out.record = rec ? { live: rec.live, persisted: rec.persisted, formatStatus: rec.formatStatus, cwd: rec.header.cwd, agentPreset: rec.header.agentPreset } : null
+        } catch (e) { out.queryErr = String(e) }
+        sendJson(res, 200, out)
+      },
+    }))
+
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
       path: '/session-captain/session-unarchive',
       handler: async (req, res) => {
         if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
