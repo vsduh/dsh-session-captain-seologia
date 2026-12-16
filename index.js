@@ -1615,6 +1615,38 @@ export async function apply(ctx, config) {
 
     ctx.effect(() => webServer.register({
       kind: 'exact',
+      path: '/session-captain/session-revive',
+      handler: async (req, res) => {
+        if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
+        if (req.method !== 'POST') { sendJson(res, 405, { ok: false, reason: 'method not allowed' }); return }
+        let parsed
+        try { parsed = JSON.parse((await readBody(req)) || '{}') } catch { sendJson(res, 400, { ok: false, reason: 'invalid json' }); return }
+        const sessionId = typeof parsed?.sessionId === 'string' ? parsed.sessionId : ''
+        if (!sessionId) { sendJson(res, 400, { ok: false, reason: 'sessionId is required' }); return }
+        try {
+          let agent = liveAgent(sessionId)
+          let resumed = false
+          if (!agent) {
+            const presets = ctx.get('agentPresets')
+            const handle = await ctx.agents.resume({
+              resumeSessionId: sessionId,
+              ...(presets ? { setup: async (agentCtx, revived) => {
+                try { await presets.mount(agentCtx, presets.presetForSession(revived.session) ?? undefined) } catch { /* preset unavailable */ }
+              } } : {}),
+            })
+            agent = handle.agent
+            resumedAgents.set(sessionId, handle)
+            resumed = true
+          }
+          sendJson(res, 200, { ok: true, sessionId, resumed })
+        } catch (error) {
+          sendJson(res, 500, { ok: false, reason: String(error) })
+        }
+      },
+    }))
+
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
       path: '/session-captain/session-unarchive',
       handler: async (req, res) => {
         if (!isLoopback(req)) { sendJson(res, 403, { ok: false, reason: 'loopback only' }); return }
