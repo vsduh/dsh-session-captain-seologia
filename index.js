@@ -342,7 +342,9 @@ export async function apply(ctx, config) {
     return { ok: true, sessionId, resumed }
   }
   ctx.effect(() => async () => {
-    for (const handle of resumedAgents.values()) { try { await handle.dispose() } catch (e) { /* ignore */ } }
+    // Do NOT dispose resumed session handles on plugin unload: disposing kills
+    // the session agent (turn/end reason=disposed) and the session vanishes
+    // from the GUI. A live agent is reused through ctx.agents.get on next use.
     resumedAgents.clear()
   })
 
