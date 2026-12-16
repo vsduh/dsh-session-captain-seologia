@@ -1602,6 +1602,13 @@ export async function apply(ctx, config) {
           out.recordCount = records.length
           out.record = rec ? { live: rec.live, persisted: rec.persisted, formatStatus: rec.formatStatus, cwd: rec.header.cwd, agentPreset: rec.header.agentPreset } : null
         } catch (e) { out.queryErr = String(e) }
+        try {
+          const sq = ctx.get('sessionQuery')
+          const obs = await sq.observeSession(id, { projectionMode: 'all' })
+          out.projBlank = obs.projections?.values?.sessionListMetadata ?? null
+          try { out.title = await sq.readTitle(id) } catch (e2) { out.titleErr = String(e2) }
+          obs.dispose?.()
+        } catch (e) { out.obsErr = String(e) }
         sendJson(res, 200, out)
       },
     }))
