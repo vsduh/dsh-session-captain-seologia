@@ -351,7 +351,7 @@ export async function apply(ctx, config) {
   // ---- External chat channels: MAX and Telegram (configured in the plugin GUI) ----
   const channelLoops = new Map() // 'max' | 'tg' -> { stop }
   const channelAnswers = new Map() // sessionId -> accumulated assistant text
-  const channelChats = new Map() // sessionId -> { channel, chatId }
+  const channelPending = new Map() // sessionId -> { channel, chatId } for the next idle answer
 
   function httpsJson(method, urlStr, headers, body) {
     return new Promise((resolve, reject) => {
@@ -400,7 +400,7 @@ export async function apply(ctx, config) {
     if (!targetId) throw new Error('не назначена сессия-адресат (укажи sessionId в настройках или назначь Адмирала)')
     const res = await deliver(targetId, text, false)
     if (!res.ok) throw new Error(res.reason)
-    channelChats.set(targetId, { channel, chatId })
+    channelPending.set(targetId, { channel, chatId })
     if (cfg.channelAck !== false) {
       const estMin = Math.min(5, Math.max(1, Math.round((45 + Math.ceil(text.length / 200) * 15) / 60)))
       const eta = estMin <= 1 ? '1–2 мин' : '≈' + estMin + ' мин'
@@ -469,7 +469,7 @@ export async function apply(ctx, config) {
     for (const loop of channelLoops.values()) loop.stop()
     channelLoops.clear()
     channelAnswers.clear()
-    channelChats.clear()
+    channelPending.clear()
   })
   ctx.on('agent/assistant-stream', ({ agent, frame }) => {
     if (!frame) return
@@ -480,8 +480,9 @@ export async function apply(ctx, config) {
   })
   ctx.on('agent/status', ({ agent, status }) => {
     if (status !== 'idle') return
-    const dest = channelChats.get(agent.id)
+    const dest = channelPending.get(agent.id)
     if (!dest) return
+    channelPending.delete(agent.id)
     const text = (channelAnswers.get(agent.id) ?? '').trim()
     channelAnswers.delete(agent.id)
     if (!text) return
@@ -1926,3 +1927,4 @@ export async function apply(ctx, config) {
     }
   })
 }
+
