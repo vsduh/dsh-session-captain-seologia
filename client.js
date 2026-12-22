@@ -458,6 +458,7 @@ window.__ModuleLoader__.load({
         { value: 'false', labelKey: 'pushFalse', fallback: 'Off' },
       ] },
       { key: 'realtimePushThrottleSec', label: 'Realtime push throttle (seconds)', kind: 'number' },
+      { key: 'ownerDirectQuietMin', label: 'Тишина после прямого сообщения владельца (мин)', kind: 'number' },
       { key: 'maxEnabled', label: 'MAX-канал', kind: 'boolean' },
       { key: 'maxToken', label: 'Токен бота MAX', kind: 'secret' },
       { key: 'maxAllowedUsers', label: 'ID пользователей MAX (через запятую)', kind: 'text' },

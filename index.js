@@ -34,6 +34,7 @@ const DEFAULTS = {
   familyChild: 'random',
   realtimePush: 'selective',
   realtimePushThrottleSec: 30,
+  ownerDirectQuietMin: 10,
   tokenStrategy: 'standard',
   maxEnabled: false,
   maxToken: '',
@@ -187,6 +188,7 @@ export async function apply(ctx, config) {
     textChains: new WeakMap(), // agent -> { key, count }
     attempts: new Map(), // sessionId -> count
     ownerDirect: new Map(), // sessionId -> last turn was started by a human message
+    lastHumanAt: new Map(), // sessionId -> timestamp of the last direct human message
     approachChanges: new Map(), // sessionId -> count
     budgetNotified: new Set(), // sessionId -> "total time budget" nudge already sent (once per session, else it loops on every idle)
     attemptStart: new Map(), // sessionId -> { startedAt }
@@ -533,8 +535,24 @@ export async function apply(ctx, config) {
     channelSend(dest.channel, dest.chatId, text).catch(() => {})
   })
 
+  function realtimePushMode(value) {
+    if (value === false || value === 0 || value === 'false' || value === 'off' || value === '0' || value === '' || value === null || value === undefined) return 'off'
+    if (value === 'selective') return 'selective'
+    return 'always'
+  }
+  // True while the owner is directly conversing with this session: a recent
+  // human message (quiet window) or a human-initiated turn still running.
+  function ownerTalking(sessionId) {
+    if (!sessionId) return false
+    const quietMs = Math.max(0, Number(cfg.ownerDirectQuietMin ?? 10)) * 60000
+    const last = state.lastHumanAt.get(sessionId)
+    if (quietMs > 0 && last !== undefined && Date.now() - last < quietMs) return true
+    const agent = liveAgent(sessionId)
+    return state.ownerDirect.get(sessionId) === true && !!agent && agent.status === 'running'
+  }
   function notifyUp(sessionId) {
-    if (!cfg.realtimePush) return
+    const mode = realtimePushMode(cfg.realtimePush)
+    if (mode === 'off') return
     const role = roleOf(sessionId)
     let target = null
     let label = ''
@@ -551,7 +569,7 @@ export async function apply(ctx, config) {
     }
     if (!target || target === sessionId) return
     // selective: do not disturb the Admiral when the owner is talking to them directly.
-    if (cfg.realtimePush === 'selective' && state.ownerDirect.get(target)) return
+    if (mode === 'selective' && ownerTalking(target)) return
     const now = Date.now()
     if (now - (notifyThrottle.get(target) ?? 0) < (cfg.realtimePushThrottleSec ?? 60) * 1000) return
     notifyThrottle.set(target, now)
@@ -1996,9 +2014,11 @@ export async function apply(ctx, config) {
       state.attempts.delete(agent.id)
       state.approachChanges.delete(agent.id)
       state.ownerDirect.set(agent.id, true)
+      state.lastHumanAt.set(agent.id, Date.now())
       state.loopChains.delete(agent)
       state.textChains.delete(agent)
-    } else {
+    } else if (messages.some(m => m.source?.kind === 'session-captain')) {
+      // A plugin relay (captain push, notice, channel) — the owner is no longer driving this session.
       state.ownerDirect.set(agent.id, false)
     }
     return next()
