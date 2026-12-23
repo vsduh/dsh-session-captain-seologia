@@ -558,9 +558,22 @@ export async function apply(ctx, config) {
     })
   }
 
+  // MAX forwards keep the original text/attachments in link.message (body is
+  // empty). Replies also carry link.message, but we only inherit attachments
+  // for forwards so replying to an old photo doesn't resend it unexpectedly.
+  function maxMessageParts(msg) {
+    let text = String(msg?.body?.text ?? '').trim()
+    let atts = Array.isArray(msg?.body?.attachments) ? msg.body.attachments : []
+    const linked = msg?.link?.type === 'forward' ? msg.link.message : null
+    if (linked) {
+      if (!text && linked.text) text = String(linked.text).trim()
+      if (!atts.length && Array.isArray(linked.attachments)) atts = linked.attachments
+    }
+    return { text, atts }
+  }
+
   async function buildMaxContent(msg, token) {
-    const text = String(msg?.body?.text ?? '').trim()
-    const atts = Array.isArray(msg?.body?.attachments) ? msg.body.attachments : []
+    const { text, atts } = maxMessageParts(msg)
     if (!atts.length) return text ? { text, blocks: [] } : null
     const blocks = []
     const notes = []
@@ -744,13 +757,12 @@ export async function apply(ctx, config) {
               }
               if (u.update_type !== 'message_created' || !u.message) continue
               const msg = u.message
-              const text = String(msg.body?.text ?? '').trim()
-              const atts = Array.isArray(msg.body?.attachments) ? msg.body.attachments : []
+              const { text, atts } = maxMessageParts(msg)
               if (!text && !atts.length) continue
               const uid = msg.sender?.user_id
               const chatId = msg.recipient?.chat_id ?? u.chat_id
               if (allowed.length && !allowed.includes(String(uid))) continue
-              mlog('MAX msg user', String(uid), 'chat', String(chatId), 'textLen', text.length, 'attachments', atts.map(x => x?.type || '?').join(','))
+              mlog('MAX msg user', String(uid), 'chat', String(chatId), 'textLen', text.length, 'attachments', atts.map(x => x?.type || '?').join(','), 'link', msg.link?.type || '')
               let built = null
               try { built = await buildMaxContent(msg, token) }
               catch (e) {
