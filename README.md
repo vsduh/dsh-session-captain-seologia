@@ -59,6 +59,17 @@ Per-project overrides are set through `captain_project_update` `settings`.
 - Session reuse uses the host `sessionQuery` service (`searchSessions` + `readTitleSnapshots`); new sessions are created with `ctx.agents.create` and attached to the project's workspace.
 - **Realtime push**: on an Executor turn end the Captain is woken with a progress note, and on a Captain turn end the Admiral is woken (throttled by `realtimePushThrottleSec`, toggled by `realtimePush`).
 
+## MAX media attachments
+
+The MAX channel accepts not only text but also photos, videos, audio messages and files:
+
+- **Image** → saved with `ctx.attachments.saveImage` and sent to the agent as an `ImageBlock` (deepseek-flash accepts images).
+- **Audio** → the original is saved as a `FileBlock`; transcription comes from MAX's `transcription` field when present, otherwise from local `faster-whisper` (CUDA, falls back to CPU) and is added to the message text.
+- **Video** → direct URL via `GET /videos/{token}`, original saved as `FileBlock`, audio transcribed with Whisper, and up to `maxMediaFrames` keyframes (default 4) attached as images.
+- **File** → saved verbatim as a `FileBlock`; the model sees the usual read-only attachment path.
+
+Media settings (all optional): `mediaEnabled` (true), `maxMediaMb` (50), `maxVideoSec` (300), `maxMediaFrames` (4), `mediaTimeoutSec` (300), `mediaPython` (auto-detected venv). Diagnostics go to `%TEMP%\\session-captain-media.log`. Video frames and transcription need the Python env with `faster-whisper`, `av` and Pillow (`Maximus_AI_Assistent\\.venv-win` by default).
+
 ## Settings GUI
 
 Open **Settings → Session captain** in the Web GUI to view and change the plugin settings (time budgets, loop avoidance, attempt limits) and to see the role/tool reference and the website link. The form reads and writes the plugin config through a loopback-only endpoint; it falls back to a reference when the endpoint is unavailable.

@@ -15,6 +15,12 @@
 
 import { randomUUID } from 'node:crypto'
 import https from 'node:https'
+import { spawn } from 'node:child_process'
+import { appendFileSync, existsSync } from 'node:fs'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 // ---------------------------------------------------------------------------
 // Configuration defaults (the patch `config` is passed through unvalidated)
@@ -45,6 +51,20 @@ const DEFAULTS = {
   tgAllowedUsers: '',
   tgSessionId: '',
   channelAck: true,
+  // MAX media attachments: download, image blocks, audio/video analysis.
+  mediaEnabled: true,
+  maxMediaMb: 50,
+  maxVideoSec: 300,
+  maxMediaFrames: 4,
+  mediaTimeoutSec: 300,
+  mediaPython: '',
+}
+
+const MEDIA_LOG = join(tmpdir(), 'session-captain-media.log')
+function mlog(...args) {
+  try {
+    appendFileSync(MEDIA_LOG, new Date().toISOString() + ' ' + args.map(a => typeof a === 'string' ? a : JSON.stringify(a)).join(' ') + '\n')
+  } catch { /* ignore */ }
 }
 
 /** Selectable hierarchy themes (role labels are rendered in the client). */
@@ -320,7 +340,7 @@ export async function apply(ctx, config) {
   }
 
   const resumedAgents = new Map() // sessionId -> AgentHandle (resumed for delivery)
-  async function deliver(sessionId, text, liveOnly) {
+  async function deliver(sessionId, text, liveOnly, contentExtra) {
     let agent = liveAgent(sessionId)
     let resumed = false
     if (!agent) {
@@ -340,7 +360,18 @@ export async function apply(ctx, config) {
         return { ok: false, reason: 'target session is not live and could not be resumed: ' + String(error) }
       }
     }
-    try { agent.followup(relay(text)) } catch (error) { return { ok: false, reason: String(error) } }
+    let message
+    if (Array.isArray(contentExtra) && contentExtra.length) {
+      message = {
+        id: `msg-${randomUUID()}`,
+        role: 'user',
+        content: [{ type: 'text', text: String(text ?? '') }, ...contentExtra],
+        source: { kind: 'session-captain', form: 'relay' },
+      }
+    } else {
+      message = relay(text)
+    }
+    try { agent.followup(message) } catch (error) { return { ok: false, reason: String(error) } }
     return { ok: true, sessionId, resumed }
   }
   ctx.effect(() => async () => {
@@ -388,6 +419,275 @@ export async function apply(ctx, config) {
   }
   const sleep = (ms) => new Promise(r => setTimeout(r, ms))
   const parseIdList = (raw) => String(raw ?? '').split(/[,\s]+/).map(s => s.trim()).filter(Boolean)
+
+  // ---- MAX media attachments: images, video, audio, files -----------------
+  // DSH supports image blocks natively; generic files become FileBlocks (the model
+  // gets a read-only path). DSH has no native audio/video block, so for audio and
+  // video we transcribe with faster-whisper and attach video keyframes as images.
+  const mediaScript = (() => {
+    try { return fileURLToPath(new URL('./media_analyze.py', import.meta.url)) } catch { return '' }
+  })()
+  let mediaPython = ''
+  for (const candidate of [
+    String(cfg.mediaPython || '').trim(),
+    String(process.env.DSH_MEDIA_PYTHON || '').trim(),
+    mediaScript ? resolve(dirname(mediaScript), '..', '..', 'Maximus_AI_Assistent', '.venv-win', 'Scripts', 'python.exe') : '',
+    'C:/Users/user/Downloads/WB_parser/Maximus_AI_Assistent/.venv-win/Scripts/python.exe',
+  ]) {
+    if (!candidate) continue
+    try { if (existsSync(candidate)) { mediaPython = candidate; break } } catch { /* ignore */ }
+  }
+  mlog('media init', 'script', mediaScript, 'scriptExists', mediaScript ? existsSync(mediaScript) : false, 'python', mediaPython || '(missing)')
+
+  function downloadMedia(urlStr, maxBytes) {
+    return new Promise((resolveDownload, rejectDownload) => {
+      let url
+      try { url = new URL(String(urlStr)) } catch (e) { rejectDownload(new Error('неверная ссылка вложения')); return }
+      if (url.protocol !== 'https:') { rejectDownload(new Error('ссылка вложения не https')); return }
+      let settled = false
+      const finish = (fn, value) => { if (!settled) { settled = true; fn(value) } }
+      const req = https.request(url, {
+        method: 'GET',
+        headers: { 'user-agent': 'dsh-session-captain/max-media' },
+        rejectUnauthorized: false,
+        timeout: 60000,
+      }, (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume()
+          let next
+          try { next = new URL(res.headers.location, url).href } catch (e) { finish(rejectDownload, new Error('неверный redirect')); return }
+          downloadMedia(next, maxBytes).then(v => finish(resolveDownload, v), e => finish(rejectDownload, e))
+          return
+        }
+        if (res.statusCode !== 200) { res.resume(); finish(rejectDownload, new Error('HTTP ' + res.statusCode + ' при скачивании вложения')); return }
+        const announced = Number(res.headers['content-length'] || 0)
+        if (announced && announced > maxBytes) {
+          res.resume()
+          finish(rejectDownload, new Error('файл ' + Math.round(announced / 1048576) + ' МБ больше лимита ' + Math.round(maxBytes / 1048576) + ' МБ'))
+          return
+        }
+        const chunks = []
+        let total = 0
+        res.on('data', (chunk) => {
+          total += chunk.length
+          if (total > maxBytes) {
+            req.destroy()
+            finish(rejectDownload, new Error('файл больше лимита ' + Math.round(maxBytes / 1048576) + ' МБ'))
+            return
+          }
+          chunks.push(chunk)
+        })
+        res.on('end', () => finish(resolveDownload, { data: Buffer.concat(chunks), contentType: String(res.headers['content-type'] || '').split(';')[0].trim().toLowerCase(), bytes: total }))
+        res.on('error', (e) => finish(rejectDownload, e))
+      })
+      req.on('error', (e) => finish(rejectDownload, e))
+      req.on('timeout', () => { req.destroy(); finish(rejectDownload, new Error('таймаут скачивания вложения')) })
+      req.end()
+    })
+  }
+
+  function sniffImageMediaType(buf) {
+    if (!buf || buf.length < 4) return ''
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png'
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg'
+    if (buf.subarray(0, 4).toString('latin1') === 'GIF8') return 'image/gif'
+    if (buf.length >= 12 && buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp'
+    return ''
+  }
+
+  function guessExtension(contentType, fallback) {
+    const ct = String(contentType || '').toLowerCase()
+    if (ct.includes('jpeg')) return 'jpg'
+    if (ct.includes('png')) return 'png'
+    if (ct.includes('webp')) return 'webp'
+    if (ct.includes('gif')) return 'gif'
+    if (ct.includes('ogg') || ct.includes('opus')) return 'ogg'
+    if (ct.includes('mpeg') || ct.includes('mp3')) return 'mp3'
+    if (ct.includes('m4a')) return 'm4a'
+    if (ct.includes('mp4')) return 'mp4'
+    if (ct.includes('webm')) return 'webm'
+    if (ct.includes('wav')) return 'wav'
+    if (ct.includes('quicktime')) return 'mov'
+    if (ct.includes('pdf')) return 'pdf'
+    return fallback
+  }
+
+  function runMediaHelper(mediaPath, kind, frames) {
+    return new Promise((resolveHelper) => {
+      if (cfg.mediaEnabled === false) { resolveHelper({ ok: false, error: 'media disabled' }); return }
+      if (!mediaPython) { resolveHelper({ ok: false, error: 'не найден Python для анализа медиа (настрой mediaPython)' }); return }
+      if (!mediaScript || !existsSync(mediaScript)) { resolveHelper({ ok: false, error: 'не найден media_analyze.py' }); return }
+      const args = [mediaScript, '--media', mediaPath, '--kind', kind]
+      if (kind === 'video') args.push('--frames', String(frames))
+      let proc
+      try {
+        proc = spawn(mediaPython, args, {
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+        })
+      } catch (e) { resolveHelper({ ok: false, error: 'spawn error: ' + String(e).slice(0, 300) }); return }
+      let out = ''
+      let err = ''
+      let done = false
+      const timer = setTimeout(() => {
+        if (done) return
+        try { proc.kill() } catch { /* ignore */ }
+        mlog('media helper TIMEOUT', kind, mediaPath)
+        done = true
+        resolveHelper({ ok: false, error: 'анализ медиа занимает слишком долго (таймаут ' + Math.round(Number(cfg.mediaTimeoutSec) || 300) + ' c)' })
+      }, Math.max(30000, (Number(cfg.mediaTimeoutSec) || 300) * 1000))
+      const finish = (obj) => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        resolveHelper(obj)
+      }
+      proc.stdout.on('data', (d) => { out += d.toString('utf8') })
+      proc.stderr.on('data', (d) => { err = (err + d.toString('utf8')).slice(-20000) })
+      proc.on('error', (e) => finish({ ok: false, error: 'spawn: ' + e.message }))
+      proc.on('close', (code) => {
+        let parsed = null
+        for (const line of out.split(/\r?\n/)) {
+          if (line.trim().startsWith('{')) { try { parsed = JSON.parse(line) } catch { /* not the JSON line */ } }
+        }
+        if (!parsed) parsed = { ok: false, error: 'media helper exit ' + code + ': ' + ((err || out).slice(-600) || 'no output') }
+        if (parsed.ok !== true) { parsed.stderr = (err || '').slice(-600); mlog('media helper failed', kind, 'code', code, parsed.error || '', parsed.stderr || '') }
+        finish(parsed)
+      })
+    })
+  }
+
+  async function buildMaxContent(msg, token) {
+    const text = String(msg?.body?.text ?? '').trim()
+    const atts = Array.isArray(msg?.body?.attachments) ? msg.body.attachments : []
+    if (!atts.length) return text ? { text, blocks: [] } : null
+    const blocks = []
+    const notes = []
+    let n = 0
+    const maxBytes = Math.max(1, Number(cfg.maxMediaMb) || 50) * 1024 * 1024
+    const maxFrames = Math.max(0, Math.min(8, Number(cfg.maxMediaFrames) || 4))
+    const maxVideoSec = Math.max(1, Number(cfg.maxVideoSec) || 300)
+    const store = ctx.get('attachments')
+    const canStore = store && typeof store.saveImage === 'function' && typeof store.saveFile === 'function'
+
+    for (const a of atts) {
+      n += 1
+      const type = String(a?.type || '')
+      const payload = a?.payload || {}
+      try {
+        if (type === 'image') {
+          if (!payload.url) throw new Error('нет ссылки на изображение')
+          if (!canStore) throw new Error('сервис вложений DSH недоступен')
+          const dl = await downloadMedia(payload.url, maxBytes)
+          const mt = sniffImageMediaType(dl.data) || dl.contentType
+          if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mt)) throw new Error('формат изображения ' + (mt || '?') + ' не поддержан')
+          const ext = mt === 'image/jpeg' ? 'jpg' : mt.split('/')[1]
+          const ref = await store.saveImage({ data: dl.data, mediaType: mt, name: 'max-photo-' + n + '.' + ext })
+          blocks.push({ type: 'image', attachment: ref })
+          notes.push('📷 Фото ' + n + ' из MAX (' + ref.width + '×' + ref.height + ') — смотри вложение.')
+          mlog('max image ok', n, mt, ref.bytes, ref.width + 'x' + ref.height)
+          continue
+        }
+        if (type === 'audio') {
+          let transcript = String(a.transcription ?? '').trim()
+          const gotFromMax = Boolean(transcript)
+          let dl = null
+          if (payload.url) {
+            dl = await downloadMedia(payload.url, maxBytes)
+            if (canStore) {
+              const ext = guessExtension(dl.contentType, 'ogg')
+              const fileRef = await store.saveFile({ data: dl.data, name: 'max-audio-' + n + '.' + ext })
+              blocks.push({ type: 'file', attachment: fileRef })
+            }
+          }
+          if (!transcript && dl && cfg.mediaEnabled !== false) {
+            const dir = await mkdtemp(join(tmpdir(), 'dsh-max-audio-'))
+            try {
+              const p = join(dir, 'input.' + guessExtension(dl.contentType, 'ogg'))
+              await writeFile(p, dl.data)
+              const r = await runMediaHelper(p, 'audio', 0)
+              if (r.ok) transcript = String(r.transcript || '').trim()
+              else notes.push('⚠️ Аудио не расшифровано: ' + String(r.error || 'ошибка').slice(0, 200))
+            } finally { await rm(dir, { recursive: true, force: true }).catch(() => {}) }
+          }
+          if (transcript) notes.push('🎤 Аудиосообщение из MAX' + (gotFromMax ? ' (расшифровка MAX)' : '') + '. Расшифровка: ' + transcript)
+          else notes.push('🎤 Аудиосообщение из MAX — расшифровать не удалось' + (dl ? '.' : ' (нет ссылки на файл).'))
+          continue
+        }
+        if (type === 'video') {
+          const vtok = String(payload.token || '')
+          let detail = {}
+          if (vtok) {
+            try { detail = await httpsJson('GET', 'https://platform-api2.max.ru/videos/' + encodeURIComponent(vtok), { Authorization: token }) || {} }
+            catch (e) { mlog('max video details err', String(e)) }
+          }
+          const vd = detail.video || detail
+          const vurls = vd.urls || {}
+          const vurl = vurls.mp4_480 || vurls.mp4_360 || vurls.mp4_720 || vurls.mp4_240 || vurls.mp4_144 || vurls.mp4_1080 || vurls.hls || payload.url || ''
+          if (!vurl) throw new Error('нет ссылки на видео')
+          const vdur = Number(vd.duration ?? a.duration ?? 0) || 0
+          if (vdur > maxVideoSec) throw new Error('видео ' + Math.round(vdur) + ' c длиннее лимита ' + maxVideoSec + ' c')
+          const dl = await downloadMedia(vurl, maxBytes)
+          if (canStore) {
+            const ext = guessExtension(dl.contentType, 'mp4')
+            const fileRef = await store.saveFile({ data: dl.data, name: 'max-video-' + n + '.' + ext })
+            blocks.push({ type: 'file', attachment: fileRef })
+          }
+          let tr = ''
+          let frames = []
+          let frameWarn = ''
+          if (cfg.mediaEnabled !== false) {
+            const dir = await mkdtemp(join(tmpdir(), 'dsh-max-video-'))
+            try {
+              const p = join(dir, 'input.' + guessExtension(dl.contentType, 'mp4'))
+              await writeFile(p, dl.data)
+              const r = await runMediaHelper(p, 'video', maxFrames)
+              if (r.ok) {
+                tr = String(r.transcript || '').trim()
+                frames = Array.isArray(r.frames) ? r.frames : []
+                frameWarn = Array.isArray(r.warnings) ? r.warnings.join('; ') : ''
+                let idx = 0
+                for (const f of frames) {
+                  if (!f?.path || !canStore) continue
+                  try {
+                    const b = await readFile(f.path)
+                    const ref = await store.saveImage({ data: b, mediaType: 'image/jpeg', name: 'max-video-' + n + '-frame-' + (idx + 1) + '.jpg' })
+                    blocks.push({ type: 'image', attachment: ref })
+                    idx += 1
+                  } catch (e) { mlog('video frame save err', String(e)) }
+                }
+                notes.push('🎬 Видео ' + n + ' из MAX' + (vdur ? ' (' + Math.round(vdur) + ' c)' : '') + '. ' +
+                  (tr ? 'Расшифровка звука: ' + tr : 'Звук отсутствует или не распознан.') +
+                  (idx ? ' Ниже ' + idx + ' кадр(ов) видео.' : ''))
+              } else {
+                notes.push('🎬 Видео ' + n + ' из MAX — не удалось разобрать: ' + String(r.error || 'ошибка').slice(0, 200))
+              }
+            } finally { await rm(dir, { recursive: true, force: true }).catch(() => {}) }
+          }
+          if (!canStore) notes.push('🎬 Видео ' + n + ' из MAX — сервис вложений DSH недоступен.')
+          continue
+        }
+        if (type === 'file') {
+          if (!payload.url) throw new Error('нет ссылки на файл')
+          if (!canStore) throw new Error('сервис вложений DSH недоступен')
+          const dl = await downloadMedia(payload.url, maxBytes)
+          const fname = String(a.filename || ('max-file-' + n)).slice(0, 200)
+          const ref = await store.saveFile({ data: dl.data, name: fname })
+          blocks.push({ type: 'file', attachment: ref })
+          notes.push('📎 Файл из MAX: ' + fname + ' (' + (a.size ?? dl.data.length) + ' байт).')
+          continue
+        }
+        notes.push('📎 Вложение MAX типа ' + (type || '?') + ' пока не обрабатывается.')
+      } catch (e) {
+        mlog('max attachment error', type, n, String(e).slice(0, 500))
+        notes.push('⚠️ Не удалось обработать вложение ' + type + ' №' + n + ': ' + String(e && e.message ? e.message : e).slice(0, 220))
+      }
+    }
+    if (!notes.length && !blocks.length) return text ? { text, blocks: [] } : null
+    return { text: [text, ...notes].filter(Boolean).join('\n\n'), blocks }
+  }
+
   const sendMax = (token, chatId, text) => httpsJson('POST', 'https://platform-api2.max.ru/messages?chat_id=' + encodeURIComponent(chatId), { Authorization: token }, { text: String(text).slice(0, 4000) })
   const sendTg = (token, chatId, text) => httpsJson('POST', 'https://api.telegram.org/bot' + token + '/sendMessage', {}, { chat_id: chatId, text: String(text).slice(0, 4000) })
   function channelTarget(channel) {
@@ -399,10 +699,10 @@ export async function apply(ctx, config) {
     if (channel === 'max') return sendMax(token, chatId, text)
     return sendTg(token, chatId, text)
   }
-  async function acceptFromChannel(channel, chatId, text) {
+  async function acceptFromChannel(channel, chatId, text, contentExtra) {
     const targetId = channelTarget(channel)
     if (!targetId) throw new Error('не назначена сессия-адресат (укажи sessionId в настройках или назначь Адмирала)')
-    const res = await deliver(targetId, text, false)
+    const res = await deliver(targetId, text, false, contentExtra)
     if (!res.ok) throw new Error(res.reason)
     channelPending.set(targetId, { channel, chatId })
     if (cfg.channelAck !== false) {
@@ -432,12 +732,23 @@ export async function apply(ctx, config) {
                 continue
               }
               if (u.update_type !== 'message_created' || !u.message) continue
-              const text = u.message.body?.text
-              if (!text) continue
-              const uid = u.message.sender?.user_id
-              const chatId = u.message.recipient?.chat_id ?? u.chat_id
+              const msg = u.message
+              const text = String(msg.body?.text ?? '').trim()
+              const atts = Array.isArray(msg.body?.attachments) ? msg.body.attachments : []
+              if (!text && !atts.length) continue
+              const uid = msg.sender?.user_id
+              const chatId = msg.recipient?.chat_id ?? u.chat_id
               if (allowed.length && !allowed.includes(String(uid))) continue
-              try { await acceptFromChannel('max', chatId, text) }
+              mlog('MAX msg user', String(uid), 'chat', String(chatId), 'textLen', text.length, 'attachments', atts.map(x => x?.type || '?').join(','))
+              let built = null
+              try { built = await buildMaxContent(msg, token) }
+              catch (e) {
+                mlog('MAX content build failed', String(e))
+                if (chatId) await sendMax(token, chatId, 'DSH: не смог разобрать вложение: ' + String(e).slice(0, 200)).catch(() => {})
+                continue
+              }
+              if (!built || !built.text) continue
+              try { await acceptFromChannel('max', chatId, built.text, built.blocks) }
               catch (e) { if (chatId) await sendMax(token, chatId, 'DSH: ' + String(e).slice(0, 200)).catch(() => {}) }
             }
           } else {
