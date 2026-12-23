@@ -626,7 +626,16 @@ export async function apply(ctx, config) {
           const vurls = vd.urls || {}
           const vurl = vurls.mp4_480 || vurls.mp4_360 || vurls.mp4_720 || vurls.mp4_240 || vurls.mp4_144 || vurls.mp4_1080 || vurls.hls || payload.url || ''
           if (!vurl) throw new Error('нет ссылки на видео')
-          const vdur = Number(vd.duration ?? a.duration ?? 0) || 0
+          // MAX returns `duration` in seconds on the attachment (7), but the
+          // /videos/{token} detail currently reports milliseconds (7000).
+          // Prefer the attachment value; normalize the detail when it is not
+          // an obvious seconds value.
+          let vdur = Number(a.duration ?? 0) || 0
+          if (!vdur) {
+            const dd = Number(vd.duration ?? 0) || 0
+            vdur = dd > 1000 ? dd / 1000 : dd
+          }
+          mlog('MAX video meta', 'attDur', a.duration, 'detailDur', vd.duration, 'chosen', vdur)
           if (vdur > maxVideoSec) throw new Error('видео ' + Math.round(vdur) + ' c длиннее лимита ' + maxVideoSec + ' c')
           const dl = await downloadMedia(vurl, maxBytes)
           if (canStore) {
@@ -637,6 +646,7 @@ export async function apply(ctx, config) {
           let tr = ''
           let frames = []
           let frameWarn = ''
+          let realDur = vdur
           if (cfg.mediaEnabled !== false) {
             const dir = await mkdtemp(join(tmpdir(), 'dsh-max-video-'))
             try {
@@ -647,6 +657,7 @@ export async function apply(ctx, config) {
                 tr = String(r.transcript || '').trim()
                 frames = Array.isArray(r.frames) ? r.frames : []
                 frameWarn = Array.isArray(r.warnings) ? r.warnings.join('; ') : ''
+                realDur = Number(r.duration || vdur || 0) || 0
                 let idx = 0
                 for (const f of frames) {
                   if (!f?.path || !canStore) continue
@@ -657,7 +668,7 @@ export async function apply(ctx, config) {
                     idx += 1
                   } catch (e) { mlog('video frame save err', String(e)) }
                 }
-                notes.push('🎬 Видео ' + n + ' из MAX' + (vdur ? ' (' + Math.round(vdur) + ' c)' : '') + '. ' +
+                notes.push('🎬 Видео ' + n + ' из MAX' + (realDur ? ' (' + Math.round(realDur) + ' c)' : '') + '. ' +
                   (tr ? 'Расшифровка звука: ' + tr : 'Звук отсутствует или не распознан.') +
                   (idx ? ' Ниже ' + idx + ' кадр(ов) видео.' : ''))
               } else {

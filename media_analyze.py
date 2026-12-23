@@ -147,6 +147,7 @@ def main():
               "language": None, "language_probability": 0.0, "frames": [], "warnings": []}
     outdir = args.outdir or tempfile.mkdtemp(prefix="max-media-analyze-")
     try:
+        os.makedirs(outdir, exist_ok=True)
         if not os.path.isfile(args.media):
             raise RuntimeError("media file not found: " + args.media)
         audio_n, video_n = stream_counts(args.media)
