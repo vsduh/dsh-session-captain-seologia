@@ -67,6 +67,7 @@ The MAX channel accepts not only text but also photos, videos, audio messages an
 - **Audio** → the original is saved as a `FileBlock`; transcription comes from MAX's `transcription` field when present, otherwise from local `faster-whisper` (CUDA, falls back to CPU) and is added to the message text.
 - **Video** → direct URL via `GET /videos/{token}`, original saved as `FileBlock`, audio transcribed with Whisper, and up to `maxMediaFrames` keyframes (default 4) attached as images.
 - **File** → saved verbatim as a `FileBlock`; the model sees the usual read-only attachment path.
+- **Forwarded messages** (`link.type = forward`) → text and attachments are read from `link.message` (MAX leaves `body` empty for forwards).
 
 Media settings (all optional): `mediaEnabled` (true), `maxMediaMb` (50), `maxVideoSec` (300), `maxMediaFrames` (4), `mediaTimeoutSec` (300), `mediaPython` (auto-detected venv). Diagnostics go to `%TEMP%\\session-captain-media.log`. Video frames and transcription need the Python env with `faster-whisper`, `av` and Pillow (`Maximus_AI_Assistent\\.venv-win` by default).
 
