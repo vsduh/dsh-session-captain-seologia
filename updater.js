@@ -330,7 +330,7 @@ export function createPluginUpdater(ctx, options) {
     }
   }
 
-  async function fetchLatestFromGitHub() {
+  async function fetchLatestFromGitHub(bypassCache = false) {
     const current = readCurrentVersion()
     const allowPrerelease = parseVersion(current)?.prerelease?.length > 0
 
@@ -339,7 +339,7 @@ export function createPluginUpdater(ctx, options) {
     let releasesNotModified = false
     let releasesEtag = null
     try {
-      const result = await githubJson(`https://api.github.com/repos/${repo}/releases?per_page=30`, state.releasesEtag)
+      const result = await githubJson(`https://api.github.com/repos/${repo}/releases?per_page=30`, bypassCache ? null : state.releasesEtag)
       if (result.notModified) releasesNotModified = true
       else { releases = Array.isArray(result.json) ? result.json : []; releasesEtag = result.etag }
     } catch (error) {
@@ -364,7 +364,7 @@ export function createPluginUpdater(ctx, options) {
       // No usable release yet → fall back to tags.
     }
 
-    const tagsResult = await githubJson(`https://api.github.com/repos/${repo}/tags?per_page=100`, releasesNotModified ? state.tagsEtag : null)
+    const tagsResult = await githubJson(`https://api.github.com/repos/${repo}/tags?per_page=100`, bypassCache ? null : (releasesNotModified ? state.tagsEtag : null))
     let tags = []
     let tagsEtag = state.tagsEtag ?? null
     if (tagsResult.notModified) {
@@ -406,7 +406,10 @@ export function createPluginUpdater(ctx, options) {
     snapshot.checking = true
     checkPromise = (async () => {
       try {
-        const info = await fetchLatestFromGitHub()
+        // A forced check (manual POST /check or tool force=true) must not reuse a
+        // conditional-request cache: GitHub can answer 304 from a stale CDN copy
+        // for a few seconds after a fresh release is published.
+        const info = await fetchLatestFromGitHub(opts.force === true)
         state.lastCheckAt = nowIso()
         snapshot.checkError = null
         if (info) {
