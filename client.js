@@ -8,6 +8,34 @@ window.__ModuleLoader__.load({
       const ReactDOM = require('react-dom');
       createPortal = ReactDOM ? (ReactDOM.createPortal || (ReactDOM.default && ReactDOM.default.createPortal)) : null;
     } catch (e) { createPortal = null; }
+    // TEMP diagnostics: forward client render errors to a host log file.
+    try {
+      if (typeof window !== 'undefined' && !window.__scDiagInstalled) {
+        window.__scDiagInstalled = true;
+        const diagSend = (payload) => {
+          try { fetch('/session-captain/client-diag', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) }).catch(() => {}); } catch (e) { /* ignore */ }
+        };
+        const fmtArg = (a) => {
+          try {
+            if (a instanceof Error) return (a.stack || a.message || String(a));
+            if (typeof a === 'string') return a;
+            return JSON.stringify(a);
+          } catch (e) { return String(a); }
+        };
+        const origConsoleError = console.error.bind(console);
+        console.error = function(...args) {
+          try { diagSend({ kind: 'console.error', message: args.map(fmtArg).join(' ').slice(0, 12000), href: String(location.href) }); } catch (e) { /* ignore */ }
+          return origConsoleError(...args);
+        };
+        window.addEventListener('error', (ev) => {
+          try { diagSend({ kind: 'window.error', message: String(ev.message || ''), stack: ev.error && ev.error.stack ? String(ev.error.stack) : '', href: String(location.href) }); } catch (e) { /* ignore */ }
+        });
+        window.addEventListener('unhandledrejection', (ev) => {
+          try { const r = ev.reason; diagSend({ kind: 'unhandledrejection', message: r && r.stack ? String(r.stack) : String(r), href: String(location.href) }); } catch (e) { /* ignore */ }
+        });
+        diagSend({ kind: 'client module loaded', href: String(location.href) });
+      }
+    } catch (e) { /* ignore */ }
     const NS = 'settings.sessionCaptain';
     const TOOLS = {
       admin: ['captain_project_create', 'captain_project_list', 'captain_project_update', 'captain_project_delete', 'captain_set_director', 'captain_list_sessions'],
@@ -831,9 +859,153 @@ window.__ModuleLoader__.load({
         h('p', { className: 'sc-p' }, t('loop')),
         h('p', null, h('a', { className: 'sc-link', href: 'https://www.SEOlogia.pro' }, 'www.SEOlogia.pro')));
     }
+    // -----------------------------------------------------------------------
+    // Самообновление плагина из GitHub: баннер «вышла новая версия — обновить?»
+    // (Host-половина: updater.js, loopback-маршруты /session-captain/update/…)
+    // -----------------------------------------------------------------------
+    const DSU_API = '/session-captain/update';
+    const DSU_CSS = [
+      '.dsu-root { position:fixed; right:16px; bottom:16px; z-index:65; width:min(430px, calc(100vw - 32px)); box-sizing:border-box; padding:13px 15px 12px; border-radius:12px; border:1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.35)); background:var(--dsw-alias-bg-layer-2, #20242c); color:var(--dsw-alias-label-primary, #e6e8ee); box-shadow:0 10px 32px rgba(0,0,0,.35); font-family:inherit; font-size:13px; line-height:1.45; pointer-events:auto; }',
+      '.dsu-root.dsu-left { right:auto; left:16px; }',
+      '.dsu-root.dsu-top { bottom:auto; top:72px; }',
+      '.dsu-head { display:flex; align-items:center; gap:8px; font-weight:600; font-size:13.5px; margin-bottom:5px; }',
+      '.dsu-dot { width:8px; height:8px; border-radius:50%; background:var(--dsw-alias-brand-primary, #4d8dff); flex:none; }',
+      '.dsu-text { color:var(--dsw-alias-label-secondary, #b7bdc9); overflow-wrap:anywhere; }',
+      '.dsu-text b { color:var(--dsw-alias-label-primary, #e6e8ee); font-weight:600; }',
+      '.dsu-notes { margin-top:5px; white-space:pre-wrap; max-height:78px; overflow:auto; color:var(--dsw-alias-label-tertiary, #8c94a3); font-size:12px; }',
+      '.dsu-actions { display:flex; align-items:center; gap:8px; margin-top:10px; flex-wrap:wrap; }',
+      '.dsu-btn { display:inline-flex; align-items:center; justify-content:center; height:30px; padding:0 13px; border-radius:8px; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font:inherit; font-size:12.5px; font-weight:500; cursor:pointer; }',
+      '.dsu-btn:hover { filter:brightness(1.08); }',
+      '.dsu-btn:disabled { opacity:.55; cursor:default; }',
+      '.dsu-btn-primary { background:var(--dsw-alias-brand-primary, #4d8dff); border-color:transparent; color:#fff; }',
+      '.dsu-link { color:var(--dsw-alias-brand-primary, #4d8dff); text-decoration:none; font-size:12.5px; margin-left:auto; }',
+      '.dsu-link:hover { text-decoration:underline; }',
+      '.dsu-x { margin-left:auto; background:transparent; border:none; color:var(--dsw-alias-label-tertiary); cursor:pointer; font-size:16px; line-height:1; padding:2px 4px; }',
+      '.dsu-err { color:var(--dsw-alias-state-error-primary, #f26b6b); margin-top:6px; font-size:12px; overflow-wrap:anywhere; }',
+    ].join('\n');
+    const DSU_PHASE = { downloading: 'Загружаю архив с GitHub…', extracting: 'Распаковываю архив…', applying: 'Заменяю файлы плагина…', reloading: 'Перезагружаю плагин…', done: 'Готово' };
+    function DsuErrorNote({ text }) { return h('div', { className: 'dsu-err' }, text); }
+    function PluginUpdateBanner() {
+      const [state, setState] = React.useState(null);
+      const [busy, setBusy] = React.useState(false);
+      const [note, setNote] = React.useState('');
+      const [hiddenToken, setHiddenToken] = React.useState('');
+      React.useEffect(() => {
+        let alive = true;
+        async function tick() {
+          try {
+            const r = await fetch(DSU_API + '/status', { cache: 'no-store' });
+            if (!r.ok) return;
+            const d = await r.json();
+            if (alive && d && d.ok) setState(d);
+          } catch (e) { /* host half may be reloading */ }
+        }
+        tick();
+        const timer = setInterval(tick, 30000);
+        const onFocus = () => tick();
+        window.addEventListener('focus', onFocus);
+        return () => { alive = false; clearInterval(timer); window.removeEventListener('focus', onFocus); };
+      }, []);
+      const installing = !!(state && state.installing);
+      React.useEffect(() => {
+        if (!installing) return undefined;
+        let alive = true;
+        const timer = setInterval(async () => {
+          try {
+            const r = await fetch(DSU_API + '/status', { cache: 'no-store' });
+            if (!r.ok) return;
+            const d = await r.json();
+            if (alive && d && d.ok) setState(d);
+          } catch (e) { /* ignore */ }
+        }, 1000);
+        return () => { alive = false; clearInterval(timer); };
+      }, [installing]);
+      async function post(suffix, body) {
+        const r = await fetch(DSU_API + suffix, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+        let d = null;
+        try { d = await r.json(); } catch (e) { /* ignore */ }
+        return { status: r.status, data: d };
+      }
+      async function install() {
+        setBusy(true); setNote('');
+        try {
+          const res = await post('/install', { version: state && state.latestVersion });
+          if (res.data && res.data.snapshot) setState(res.data.snapshot);
+          if (!res.data || res.data.ok === false) {
+            const reason = (res.data && (res.data.error || res.data.reason)) || ('HTTP ' + res.status);
+            setNote(String(reason));
+            if (res.data && res.data.reason === 'up-to-date' && res.data.snapshot) setState(res.data.snapshot);
+          }
+        } catch (e) { setNote(String((e && e.message) || e)); }
+        finally { setBusy(false); }
+      }
+      async function dismiss() {
+        try {
+          const res = await post('/dismiss', { version: state && state.latestVersion });
+          if (res.data && res.data.ok) setState(res.data);
+        } catch (e) { /* ignore */ }
+      }
+      if (!state) return null;
+      const current = String(state.currentVersion || '');
+      const latest = String(state.latestVersion || '');
+      const li = state.lastInstall || null;
+      const age = li && li.at ? Date.now() - Date.parse(li.at) : Infinity;
+      const justUpdated = !!(li && li.ok && li.version === current && age >= 0 && age < 10 * 60 * 1000);
+      let mode = '';
+      if (installing) mode = 'installing';
+      else if (state.phase === 'error' && state.installError) mode = 'error';
+      else if (state.hasUpdate && !state.dismissed) mode = 'update';
+      else if (justUpdated && !li.restartRequired) mode = 'updated';
+      else if (li && li.restartRequired && li.version === current) mode = 'restart';
+      if (!mode) return null;
+      const token = mode + '|' + latest + '|' + (li && li.at ? li.at : '') + '|' + (li && li.restartReason ? li.restartReason : '') + '|' + (state.installError || '');
+      if (hiddenToken === token) return null;
+      const close = () => setHiddenToken(token);
+      const rootCls = 'dsu-root';
+      let body = null;
+      if (mode === 'update') {
+        body = h(React.Fragment, null,
+          h('div', { className: 'dsu-head' }, h('span', { className: 'dsu-dot' }), 'Доступно обновление плагина «' + state.title + '»'),
+          h('div', { className: 'dsu-text' }, 'Вышла новая версия ', h('b', null, latest), ' — обновиться? У вас установлена ', h('b', null, current), '.'),
+          state.notes ? h('div', { className: 'dsu-notes' }, state.notes) : null,
+          h('div', { className: 'dsu-actions' },
+            h('button', { type: 'button', className: 'dsu-btn dsu-btn-primary', disabled: busy, onClick: install }, busy ? 'Запускаю…' : 'Обновить'),
+            h('button', { type: 'button', className: 'dsu-btn', disabled: busy, onClick: dismiss }, 'Позже'),
+            state.releaseUrl ? h('a', { className: 'dsu-link', href: state.releaseUrl, target: '_blank', rel: 'noreferrer noopener' }, 'Что нового ↗') : null),
+          note ? h(DsuErrorNote, { text: note }) : null);
+      } else if (mode === 'installing') {
+        body = h(React.Fragment, null,
+          h('div', { className: 'dsu-head' }, h('span', { className: 'dsu-dot' }), 'Обновляю плагин «' + state.title + '» до ' + latest),
+          h('div', { className: 'dsu-text' }, DSU_PHASE[state.phase] || 'Обновляю…'));
+      } else if (mode === 'error') {
+        body = h(React.Fragment, null,
+          h('div', { className: 'dsu-head' }, h('span', { className: 'dsu-dot' }), 'Не удалось обновить плагин «' + state.title + '»'),
+          h('div', { className: 'dsu-text' }, state.installError || 'Неизвестная ошибка'),
+          h('div', { className: 'dsu-actions' },
+            state.hasUpdate ? h('button', { type: 'button', className: 'dsu-btn dsu-btn-primary', disabled: busy, onClick: install }, 'Повторить') : null,
+            h('button', { type: 'button', className: 'dsu-btn', onClick: close }, 'Скрыть')));
+      } else if (mode === 'updated') {
+        body = h(React.Fragment, null,
+          h('div', { className: 'dsu-head' }, h('span', { className: 'dsu-dot' }), 'Плагин «' + state.title + '» обновлён'),
+          h('div', { className: 'dsu-text' }, 'Установлена версия ', h('b', null, current), '. Плагин перезагружен.'),
+          h('div', { className: 'dsu-actions' }, h('button', { type: 'button', className: 'dsu-btn', onClick: close }, 'Скрыть')));
+      } else if (mode === 'restart') {
+        body = h(React.Fragment, null,
+          h('div', { className: 'dsu-head' }, h('span', { className: 'dsu-dot' }), 'Обновление плагина «' + state.title + '» установлено'),
+          h('div', { className: 'dsu-text' }, 'Версия ', h('b', null, current), ' записана на диск. Перезапустите DeepSeek Harness, чтобы применить её.' + (li && li.restartReason ? ' Причина: ' + li.restartReason : '')),
+          h('div', { className: 'dsu-actions' }, h('button', { type: 'button', className: 'dsu-btn', onClick: close }, 'Скрыть')));
+      }
+      return h('div', { className: rootCls, role: 'status', 'aria-live': 'polite' }, h('style', null, DSU_CSS), body);
+    }
+
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
+        ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: 'session-captain-update',
+          order: 600,
+        }, PluginUpdateBanner)), 'session-captain: update banner');
         ctx.effect(() => ctx.locale.register(NS, MERGED), 'session-captain: dictionaries');
         const t = ctx.locale.bind(NS);
         ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({

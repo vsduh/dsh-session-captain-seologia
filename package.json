@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-captain-seologia",
-  "version": "0.7.11",
+  "version": "0.8.0",
   "description": "Project orchestration for DeepSeek Harness: a captain session coordinates executor sessions, with a workspace-level Director and a read-only Adviser, time budgets, loop avoidance, and find-or-create session reuse.",
   "keywords": [
     "deepseek",
@@ -37,7 +37,9 @@
   },
   "files": [
     "index.js",
+    "updater.js",
     "media_analyze.py",
+    "max_voice.py",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",

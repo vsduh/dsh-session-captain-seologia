@@ -21,6 +21,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createPluginUpdater } from './updater.js'
 
 // ---------------------------------------------------------------------------
 // Configuration defaults (the patch `config` is passed through unvalidated)
@@ -58,6 +59,17 @@ const DEFAULTS = {
   maxMediaFrames: 4,
   mediaTimeoutSec: 300,
   mediaPython: '',
+  // MAX voice replies: the answer is also synthesized with Silero (xenia)
+  // and sent as an audio message when the incoming message was an audio
+  // attachment or asked to voice the answer ("озвучь" / "скажи вслух").
+  voiceReplyEnabled: true,
+  voiceTtsModel: 'C:/Users/user/Downloads/WB_parser/Maximus_AI_Assistent/models/tts_v5_5_ru.pt',
+  voiceTtsScript: '',
+  voiceTtsVoice: 'xenia',
+  // Playback speed factor for voice replies: 1 = normal, 0.95 = a touch slower.
+  voiceTtsTempo: 0.90,
+  voiceTtsTimeoutSec: 300,
+  voiceMaxChars: 4000,
 }
 
 const MEDIA_LOG = join(tmpdir(), 'session-captain-media.log')
@@ -712,6 +724,538 @@ export async function apply(ctx, config) {
     return { text: [text, ...notes].filter(Boolean).join('\n\n'), blocks }
   }
 
+  // ---- MAX voice replies: Silero TTS (xenia) -> OGG/Opus -> MAX audio -----
+  // The answer is voiced only when the incoming MAX message carried an audio
+  // attachment or explicitly asked to voice it; the text reply is always sent.
+  // Everything here is best-effort: failures are logged and never break the
+  // text channel.
+  const VOICE_FEMALE = new Set(['baya', 'kseniya', 'xenia'])
+  const VOICE_LOG = join(tmpdir(), 'session-captain-voice.log')
+  function vlog(...args) {
+    try { appendFileSync(VOICE_LOG, new Date().toISOString() + ' ' + args.map(a => typeof a === 'string' ? a : JSON.stringify(a)).join(' ') + '\n') } catch { /* ignore */ }
+  }
+  // True when the incoming message was an audio attachment or asked to voice.
+  function maxWantsVoice(text, atts) {
+    try {
+      if (Array.isArray(atts) && atts.some(a => String(a?.type || '') === 'audio')) return true
+      return /(?:^|[^\p{L}])(?:озвучь|озвучьте|скажи\s+вслух|скажите\s+вслух)(?=$|[^\p{L}])/iu.test(String(text || ''))
+    } catch { return false }
+  }
+  // ---- Russian pronunciation helpers for voice replies --------------------
+  // Dictionary: Latin/technical terms -> Russian phonetic spelling. It runs
+  // before markdown cleanup so snake_case / kebab-case identifiers stay whole;
+  // unknown words go through an English-like phonetic transliteration instead
+  // of letter-by-letter "Cyrillic" reading.
+  const VOICE_TERMS = [
+    // Domains, brands, identifiers from captain statuses (longest first).
+    [/\bDelorascenter\.ru\b/gi, 'Делорасцентр точка ру'],
+    [/\bColabear-opt\.ru\b/gi, 'Колабеар опт точка ру'],
+    [/Deloras-?контекст/giu, 'Делорас контекст'],
+    [/Яндекс\.Директ/giu, 'Яндекс Директ'],
+    [/\bDelorascenter\b/gi, 'Делорасцентр'],
+    [/\bColabear\b/gi, 'Колабеар'],
+    [/\bDaniland\b/gi, 'Данилэнд'],
+    [/\bMPFOR\b/gi, 'Эм-Пи-Фор'],
+    [/\bwb[-_ ]?analytics\b/gi, 'вэ-бэ аналитикс'],
+    [/\bvm_backup_watch\b/gi, 'ви-эм бэкап вотч'],
+    [/\bwb_supply_ui\b/gi, 'вэ-бэ саплай ю-ай'],
+    [/\bincoming_ui\b/gi, 'инкаминг ю-ай'],
+    [/\bauto[-_ ]?release(?:\.py)?\b/gi, 'авто-релиз'],
+    [/\blocal[-_ ]?lvm\b/gi, 'локал эл-ви-эм'],
+    [/\bpve[-_ ]?backup\b/gi, 'пэ-вэ-е бэкап'],
+    [/\bmeta[-_ ]?externalagent\b/gi, 'мета экстернал-эйджент'],
+    [/\bW10SQL\b/gi, 'виндовс десять эс-ку-эл'],
+    [/\bPI[-_ ]?XLSX\b/gi, 'пи-ай, эксель'],
+    [/\bXLSX\b/gi, 'эксель'],
+    [/этапы\s+2\s*[–—-]\s*5/giu, 'этапы со второго по пятый'],
+    [/КриптоПро/giu, 'Крипто Про'],
+    [/(?<![\p{L}])прод(?![\p{L}])/giu, 'продакшн'],
+    [/\bPI\b/g, 'пи-ай'],
+    [/\bA\/B\b/gi, 'эй-би'],
+    [/\bOGE\b/g, 'ОГЭ'],
+    [/(?<![\p{L}\d])1С(?![\p{L}\d])/giu, 'один эс'],
+    [/\bProxmox\s*VE\b/gi, 'Проксмокс вэ-е'],
+    [/\bProxmox\b/gi, 'Проксмокс'],
+    [/\bHTTPS\b/gi, 'эйч-ти-ти-пи-эс'],
+    [/\bHTTP\b/gi, 'эйч-ти-ти-пи'],
+    [/\bAPI\b/gi, 'апи'],
+    [/\bURL\b/gi, 'ю-эр-эл'],
+    [/\bJSON\b/gi, 'джейсон'],
+    [/\bHTML\b/gi, 'эйч-ти-эм-эл'],
+    [/\bCSS\b/gi, 'си-эс-эс'],
+    [/\bSQL\b/gi, 'эс-ку-эл'],
+    [/\bTTS\b/gi, 'ти-ти-эс'],
+    [/\bLLM\b/gi, 'эл-эл-эм'],
+    [/\bAI\b/g, 'эй-ай'],
+    [/\bCPU\b/gi, 'си-пи-ю'],
+    [/\bGPU\b/gi, 'джи-пи-ю'],
+    [/апгрейд\s+RAM\b/gi, 'апгрейд оперативной памяти'],
+    [/\bRAM\b/gi, 'оперативная память'],
+    [/\bSSD\b/gi, 'эс-эс-ди'],
+    [/\bHDD\b/gi, 'эйч-ди-ди'],
+    [/\bUSB\b/gi, 'ю-эс-би'],
+    [/\bSSH\b/gi, 'эс-эс-эйч'],
+    [/\bVPN\b/gi, 'вэ-пэ-эн'],
+    [/\bDNS\b/gi, 'ди-эн-эс'],
+    [/\bDHCP\b/gi, 'ди-эйч-си-пи'],
+    [/\bIPv4\b/gi, 'ай-пи-вэ-четыре'],
+    [/\bIPv6\b/gi, 'ай-пи-вэ-шесть'],
+    [/\bIP\b/g, 'ай-пи'],
+    [/\bID\b/g, 'ай-ди'],
+    [/\bDSH\b/gi, 'Ди-Эс-Эйч'],
+    [/\bMAX\b/gi, 'Макс'],
+    [/\bWB\b/g, 'вэ-бэ'],
+    [/\bPVE\b/g, 'пэ-вэ-е'],
+    [/\bVM\b/g, 'ви-эм'],
+    [/\bPR\b/g, 'пи-ар'],
+    [/\bUI\b/g, 'ю-ай'],
+    [/\bSHA\b/gi, 'хеш'],
+    [/\bNode\.js\b/gi, 'ноуд-джи-эс'],
+    [/\bJavaScript\b/gi, 'джаваскрипт'],
+    [/\bTypeScript\b/gi, 'тайпскрипт'],
+    [/\bPython\b/gi, 'Питон'],
+    [/\bWindows\b/gi, 'Виндоус'],
+    [/\bLinux\b/gi, 'Линукс'],
+    [/\bDocker\b/gi, 'Докер'],
+    [/\bKubernetes\b/gi, 'Кубернетес'],
+    [/\bGitHub\b/gi, 'Гитхаб'],
+    [/\bTelegram\b/gi, 'Телеграм'],
+    [/\bYouTube\b/gi, 'Ютуб'],
+    [/\bRUTUBE\b/gi, 'Рутуб'],
+    [/\bWildberries\b/gi, 'Вайлдберриз'],
+    [/\bYandex\b/gi, 'Яндекс'],
+    [/\bDeepSeek\b/gi, 'ДипСик'],
+    [/\bHarness\b/gi, 'харнесс'],
+    [/\bSilero\b/gi, 'Сильеро'],
+    [/\bnpm\b/gi, 'эн-пи-эм'],
+    [/\bpnpm\b/gi, 'пи-эн-пи-эм'],
+    [/\bnginx\b/gi, 'энжинкс'],
+    [/\bReact\b/gi, 'Реакт'],
+    [/\bMeta\b/gi, 'Мета'],
+    [/\bretention\b/gi, 'ритеншн'],
+    [/\bprune\b/gi, 'прун'],
+    [/\bstaging\b/gi, 'стейджинг'],
+    [/\brelease\b/gi, 'релиз'],
+    [/\bbackup\b/gi, 'бэкап'],
+    [/\bhealth\b/gi, 'хэлс'],
+    [/\brunning\b/gi, 'в работе'],
+    [/\bload\b/gi, 'лоуд'],
+    [/\bincoming\b/gi, 'инкаминг'],
+    [/\bsupply\b/gi, 'саплай'],
+    [/\bwatch\b/gi, 'вотч'],
+    [/\bauto\b/gi, 'авто'],
+    [/\bOK\b/gi, 'окей'],
+    [/\bsha\b/gi, 'хеш'],
+    [/\.js\b/gi, ' джи-эс'],
+    [/\.py\b/gi, ' пи-ай'],
+    [/\.json\b/gi, ' джейсон'],
+    [/\.md\b/gi, ' эм-ди'],
+  ]
+  // Latin letter names (for unknown ALL-CAPS acronyms).
+  const VOICE_LETTERS = {
+    a: 'эй', b: 'би', c: 'си', d: 'ди', e: 'и', f: 'эф', g: 'джи', h: 'эйч',
+    i: 'ай', j: 'джей', k: 'кей', l: 'эл', m: 'эм', n: 'эн', o: 'оу', p: 'пи',
+    q: 'кью', r: 'ар', s: 'эс', t: 'ти', u: 'ю', v: 'ви', w: 'дабл-ю', x: 'экс',
+    y: 'уай', z: 'зэд',
+  }
+  // English-like digraphs -> Russian sounds for words not in the dictionary.
+  const VOICE_EN_DIGRAPHS = [
+    ['tion', 'шн'], ['sion', 'жн'], ['ture', 'чер'], ['cial', 'шал'], ['igh', 'ай'],
+    ['tch', 'ч'], ['sch', 'ш'], ['dge', 'дж'], ['kn', 'н'], ['wr', 'р'], ['wh', 'в'],
+    ['ph', 'ф'], ['sh', 'ш'], ['ch', 'ч'], ['th', 'с'], ['ck', 'к'], ['qu', 'кв'],
+    ['gh', ''], ['ee', 'и'], ['ea', 'и'], ['oo', 'у'], ['ou', 'ау'], ['ow', 'оу'],
+    ['ai', 'эй'], ['ay', 'эй'], ['ei', 'ей'], ['ey', 'ей'], ['oa', 'оу'], ['au', 'о'],
+    ['aw', 'о'], ['ew', 'ью'], ['ue', 'ю'],
+  ]
+  const VOICE_EN_CHARS = {
+    a: 'а', b: 'б', c: 'к', d: 'д', e: 'е', f: 'ф', g: 'г', h: 'х', i: 'и',
+    j: 'дж', k: 'к', l: 'л', m: 'м', n: 'н', o: 'о', p: 'п', q: 'к', r: 'р',
+    s: 'с', t: 'т', u: 'а', v: 'в', w: 'в', x: 'кс', y: 'и', z: 'з',
+  }
+  function voiceSpellLetters(word) {
+    return String(word).toLowerCase().split('').map(ch => VOICE_LETTERS[ch] || ch).join('-')
+  }
+  function voiceEnglishToRussian(word) {
+    let w = String(word).toLowerCase()
+    if (w.length > 3) {
+      for (const [pat, repl] of VOICE_EN_DIGRAPHS) w = w.split(pat).join(repl)
+      w = w.replace(/e$/, '')
+    }
+    return w.split('').map(ch => VOICE_EN_CHARS[ch] || ch).join('')
+  }
+  function voicePronounceLatinToken(token) {
+    let raw = String(token || '')
+    // crudely split camelCase: webhookUrl -> webhook Url
+    raw = raw.replace(/([a-z])([A-Z])/g, '$1 $2')
+    return raw.split(/[\s_-]+/).filter(Boolean).map((part) => {
+      if (!/[A-Za-z]/.test(part)) return part
+      const letters = part.replace(/[^A-Za-z]/g, '')
+      if (/[0-9]/.test(part)) {
+        // e.g. v5 / h264: read known letters, keep digits for number expansion
+        return part.replace(/[A-Za-z]+/g, (run) => {
+          if (run.length <= 6 && run === run.toUpperCase()) return voiceSpellLetters(run)
+          return voiceEnglishToRussian(run)
+        })
+      }
+      if (letters.length >= 2 && letters.length <= 6 && letters === letters.toUpperCase()) return voiceSpellLetters(letters)
+      return voiceEnglishToRussian(letters)
+    }).join(' ').replace(/\s+/g, ' ').trim()
+  }
+
+  // Russian cardinal numerals for TTS (digits are read unreliably by Silero).
+  const RU_ONES = ['ноль', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять', 'десять', 'одиннадцать', 'двенадцать', 'тринадцать', 'четырнадцать', 'пятнадцать', 'шестнадцать', 'семнадцать', 'восемнадцать', 'девятнадцать']
+  const RU_TENS = ['', '', 'двадцать', 'тридцать', 'сорок', 'пятьдесят', 'шестьдесят', 'семьдесят', 'восемьдесят', 'девяносто']
+  const RU_HUNDREDS = ['', 'сто', 'двести', 'триста', 'четыреста', 'пятьсот', 'шестьсот', 'семьсот', 'восемьсот', 'девятьсот']
+  const RU_MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря']
+  function ruPlural(n, one, few, many) {
+    const m = Math.abs(Number(n)) % 100
+    if (m >= 11 && m <= 14) return many
+    const last = m % 10
+    if (last === 1) return one
+    if (last >= 2 && last <= 4) return few
+    return many
+  }
+  function ruOnes(n, feminine) {
+    if (feminine && n === 1) return 'одна'
+    if (feminine && n === 2) return 'две'
+    return RU_ONES[n]
+  }
+  function ruTriple(n, feminine) {
+    const parts = []
+    const h = Math.floor(n / 100)
+    const rest = n % 100
+    if (h) parts.push(RU_HUNDREDS[h])
+    if (rest >= 20) {
+      parts.push(RU_TENS[Math.floor(rest / 10)])
+      if (rest % 10) parts.push(ruOnes(rest % 10, feminine))
+    } else if (rest > 0) parts.push(ruOnes(rest, feminine))
+    return parts.join(' ')
+  }
+  function ruCardinal(n, feminine) {
+    n = Math.floor(Math.abs(Number(n) || 0))
+    if (n === 0) return 'ноль'
+    const parts = []
+    const millions = Math.floor(n / 1000000)
+    const thousands = Math.floor((n % 1000000) / 1000)
+    const rest = n % 1000
+    if (millions) parts.push(ruTriple(millions, false) + ' ' + ruPlural(millions, 'миллион', 'миллиона', 'миллионов'))
+    if (thousands) parts.push(ruTriple(thousands, true) + ' ' + ruPlural(thousands, 'тысяча', 'тысячи', 'тысяч'))
+    if (rest) parts.push(ruTriple(rest, !!feminine))
+    return parts.join(' ')
+  }
+  function ruFraction(digits) {
+    const len = digits.length
+    const n = parseInt(digits, 10)
+    const forms = [['', ''], ['десятая', 'десятых'], ['сотая', 'сотых'], ['тысячная', 'тысячных'], ['десятитысячная', 'десятитысячных'], ['стотысячная', 'стотысячных'], ['миллионная', 'миллионных']]
+    const pair = forms[Math.min(len, 6)]
+    const word = n === 1 ? 'одна' : ruCardinal(n, true)
+    const singular = n % 10 === 1 && n % 100 !== 11
+    return word + ' ' + (singular ? pair[0] : pair[1])
+  }
+  function ruTime(h, m) {
+    const hh = Number(h), mm = Number(m)
+    let out = ruCardinal(hh) + ' ' + ruPlural(hh, 'час', 'часа', 'часов')
+    if (mm > 0) out += ' ' + ruCardinal(mm, true) + ' ' + ruPlural(mm, 'минута', 'минуты', 'минут')
+    return out
+  }
+  function voicePercent(raw) {
+    const t = String(raw).replace(',', '.')
+    if (t.includes('.')) {
+      const [a, b] = t.split('.')
+      const n = parseInt(a, 10)
+      return ruCardinal(n, true) + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'целая' : 'целых') + ' ' + ruFraction(b) + ' процента'
+    }
+    const n = Number(t)
+    return ruCardinal(n) + ' ' + ruPlural(n, 'процент', 'процента', 'процентов')
+  }
+  function voiceQuantity(raw, forms) {
+    const t = String(raw).replace(',', '.')
+    if (t.includes('.')) {
+      const [a, b] = t.split('.')
+      const n = parseInt(a, 10)
+      return ruCardinal(n, true) + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'целая' : 'целых') + ' ' + ruFraction(b) + ' ' + forms[1]
+    }
+    const n = Number(t)
+    return ruCardinal(n) + ' ' + ruPlural(n, forms[0], forms[1], forms[2])
+  }
+  function voiceNumbers(s) {
+    // decimals: 55,6 -> «пятьдесят пять целых шесть десятых»
+    s = s.replace(/(\d+),(\d+)(?!\d)/g, (m, a, b) => {
+      const n = parseInt(a, 10)
+      const whole = ruCardinal(n, true) + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'целая' : 'целых')
+      return whole + ' ' + ruFraction(b)
+    })
+    // time: 13:25 -> «тринадцать часов двадцать пять минут»
+    s = s.replace(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g, (m, h, mm) => ruTime(h, mm))
+    // dates: 26.12 -> «двадцать шесть декабря»
+    s = s.replace(/(?<![A-Za-zА-Яа-яЁё0-9.])(\d{1,2})\.(\d{1,2})(?![\d.])/g, (m, d, mo) => {
+      const day = Number(d), month = Number(mo)
+      if (day < 1 || day > 31 || month < 1 || month > 12) return m
+      return ruCardinal(day) + ' ' + RU_MONTHS_GEN[month - 1]
+    })
+    // integers (leading zeros are read digit by digit: 030 -> «ноль три ноль»)
+    s = s.replace(/\d+/g, (d) => {
+      if (d.length > 1 && d[0] === '0') return d.split('').map(ch => RU_ONES[Number(ch)]).join(' ')
+      const n = Number(d)
+      if (!Number.isFinite(n) || n > 999999999) return d.split('').join(' ')
+      return ruCardinal(n)
+    })
+    return s
+  }
+
+  // Clean markdown, pronounce identifiers/terms/numbers and keep block
+  // structure: blank line = paragraph pause, single newline = item pause.
+  function normalizeVoiceText(raw) {
+    let s = String(raw ?? '').replace(/\r\n?/g, '\n')
+    if (!s.trim()) return ''
+    // Fenced code: long/code blocks are not read, short inline snippets stay.
+    s = s.replace(/```[^\n`]*\n?([\s\S]*?)```/g, (m, code) => {
+      const c = String(code).trim()
+      if (!c) return ' '
+      if (c.length > 80 || c.includes('\n')) return ' фрагмент кода '
+      return ' ' + c + ' '
+    })
+    s = s.replace(/!\[([^\]]*)\]\([^)]*\)/g, ' ')
+    s = s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    s = s.replace(/https?:\/\/[^\s<>()]+/gi, ' ссылка ')
+    s = s.replace(/\bwww\.[^\s<>()]+/gi, ' сайт ')
+    s = s.replace(/\b[A-Za-z]:\\[^\s<>"]+/g, ' путь к файлу ')
+    s = s.replace(/\b[\w.+-]+@[\w-]+\.[\w.-]+\b/g, ' почта ')
+    // UUIDs, sha+hash, long hex hashes and long mixed IDs -> words, not letters.
+    s = s.replace(/\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g, ' идентификатор ')
+    s = s.replace(/\bsha(?:\s*[:#-]?\s*)?([0-9a-f]{6,64})\b/gi, ' хеш ')
+    s = s.replace(/\b(?=[0-9a-fA-F]{6,}\b)(?=[0-9a-fA-F]*[a-fA-F])(?=[0-9a-fA-F]*\d)[0-9a-fA-F]+\b/g, ' хеш ')
+    s = s.replace(/\b(?=[A-Za-z0-9_-]{12,}\b)(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+\b/g, ' идентификатор ')
+    // Symbols that carry meaning -> spoken words.
+    s = s.replace(/\s*(?:→|⇒|->|=>)\s*/g, ' дальше ')
+    s = s.replace(/[≈~]/g, ' примерно ')
+    s = s.replace(/[×✕]/g, ' на ')
+    s = s.replace(/₽/g, ' рублей ')
+    s = s.replace(/€/g, ' евро ')
+    s = s.replace(/\$/g, ' долларов ')
+    s = s.replace(/№\s*/g, ' номер ')
+    s = s.replace(/#\s*(\d+)/g, ' номер $1 ')
+    s = s.replace(/\s*&\s*/g, ' и ')
+    s = s.replace(/\s*\+\s*/g, ' плюс ')
+    s = s.replace(/\s*=\s*/g, ' равно ')
+    s = s.replace(/(\d+(?:[.,]\d+)?)\s*%/g, (m, num) => ' ' + voicePercent(num) + ' ')
+    s = s.replace(/%/g, ' процентов ')
+    // Dictionary: whole identifiers first, then common words.
+    for (const [re, to] of VOICE_TERMS) s = s.replace(re, to)
+    // Generic domains: Delorascenter.ru etc.
+    s = s.replace(/\b(?:[A-Za-z0-9-]+\.)+(?:ru|su|com|net|org|io|dev|ai|me|pro|site|online|store|info|biz|tech)\b/gi, (m) => {
+      const parts = m.split('.')
+      const tld = parts.pop().toLowerCase()
+      const tldRu = { ru: 'ру', su: 'су', com: 'ком', net: 'нет', org: 'орг', io: 'ио', dev: 'дев', ai: 'эй-ай', me: 'ми', pro: 'про', site: 'сайт', online: 'онлайн', store: 'стор', info: 'инфо', biz: 'биз', tech: 'тек' }[tld] || tld
+      return parts.map(p => voicePronounceLatinToken(p)).join(' ') + ' точка ' + tldRu
+    })
+    // Cyrillic abbreviations and units that Silero reads as a single word.
+    s = s.replace(/(?<![\p{L}])ВМ(?![\p{L}])/gu, 'виртуальных машин')
+    s = s.replace(/(?<![\p{L}])ИИ(?![\p{L}])/gu, 'искусственный интеллект')
+    s = s.replace(/(\d+(?:[.,]\d+)?)\s*(ГиБ|ГБ|ТБ|МБ|КБ)(?![\p{L}])/giu, (m, num, unit) => {
+      const u = unit.toLowerCase()
+      const forms = u === 'тб' ? ['терабайт', 'терабайта', 'терабайт']
+        : u === 'мб' ? ['мегабайт', 'мегабайта', 'мегабайт']
+        : u === 'кб' ? ['килобайт', 'килобайта', 'килобайт']
+        : ['гигабайт', 'гигабайта', 'гигабайт']
+      return ' ' + voiceQuantity(num, forms) + ' '
+    })
+    s = s.replace(/(?<![\p{L}])ГиБ(?![\p{L}])/giu, 'гигабайт')
+    s = s.replace(/(?<![\p{L}])ГБ(?![\p{L}])/giu, 'гигабайт')
+    s = s.replace(/(?<![\p{L}])ТБ(?![\p{L}])/giu, 'терабайт')
+    s = s.replace(/(?<![\p{L}])МБ(?![\p{L}])/giu, 'мегабайт')
+    s = s.replace(/(?<![\p{L}])КБ(?![\p{L}])/giu, 'килобайт')
+    s = s.replace(/(?<![\d.,])(\d+(?:,\d+)?)\s*с(?=[\s,.;:)]|$)/giu, '$1 секунд')
+    // Any Latin token left: snake/kebab words -> Russian phonetic spelling.
+    s = s.replace(/[A-Za-z][A-Za-z0-9]*(?:(?:_|-)[A-Za-z0-9]+)*/g, (tok) => voicePronounceLatinToken(tok))
+    // Slashes between words -> «и» (after the dictionary handled A/B, URLs...).
+    s = s.replace(/\s*\/\s*/g, (m, offset, str) => {
+      const before = str[offset - 1] || '', after = str[offset + m.length] || ''
+      return /[\p{L}\d]/u.test(before) && /[\p{L}\d]/u.test(after) ? ' и ' : ' '
+    })
+    // Markdown markup (keep newlines and blank lines).
+    s = s.replace(/^[ \t]{0,3}#{1,6}[ \t]*/gm, '')
+    s = s.replace(/^[ \t]*>[ \t]?/gm, '')
+    s = s.replace(/^[ \t]*[-*+][ \t]+/gm, '')
+    s = s.replace(/^[ \t]{0,3}(?:\*\*|__)(?=\S)/gm, '')
+    s = s.replace(/\*\*|__|~~/g, ' ')
+    s = s.replace(/[*`]/g, ' ')
+    s = s.replace(/_/g, ' ')
+    s = s.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, ' ')
+    s = s.replace(/[•·●▪◦]/g, ' ')
+    // Numbers last (after #/units/dictionary replacements).
+    s = s.replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g, '$1 точка $2 точка $3 точка $4')
+    s = voiceNumbers(s)
+    // Per-line punctuation cleanup, preserving blank lines as paragraph breaks.
+    const lines = []
+    for (const rawLine of s.split('\n')) {
+      let line = rawLine.replace(/[ \t]+/g, ' ').trim()
+      if (!line) { if (lines.length && lines[lines.length - 1] !== '') lines.push(''); continue }
+      line = line.replace(/^[–—-]\s+/, '')
+      line = line.replace(/\(\s+/g, '(').replace(/\s+\)/g, ')')
+      line = line.replace(/\(\s*\)/g, '')
+      line = line.replace(/\s*[–—]\s*/g, ' — ')
+      line = line.replace(/\s+([,.;:!?])/g, '$1')
+      line = line.replace(/([,.!?;:])(?=[\p{L}\p{N}«(])/gu, '$1 ')
+      line = line.replace(/\.{3,}/g, '…')
+      line = line.replace(/([:;,])\s*\.\s*$/g, '$1')
+      line = line.replace(/\s{2,}/g, ' ').trim()
+      if (!line) continue
+      if (!/[.!?…:;]$/.test(line)) line += '.'
+      lines.push(line)
+    }
+    let out = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+    const max = Math.max(200, Math.min(6000, Number(cfg.voiceMaxChars) || 4000))
+    if (out.length > max) {
+      const cut = out.slice(0, max)
+      const boundary = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '), cut.lastIndexOf('\n'))
+      out = (boundary > max * 0.6 ? cut.slice(0, boundary + 1) : cut).trim()
+    }
+    return out
+  }
+
+  // Run max_voice.py: Silero xenia -> WAV 48k -> OGG/Opus (WAV is kept as fallback).
+  function runVoiceHelper(text) {
+    return new Promise((resolveVoice) => {
+      let dir = ''
+      let settled = false
+      const finish = (obj) => { if (!settled) { settled = true; resolveVoice({ dir, ...obj }) } }
+      try {
+        const model = String(cfg.voiceTtsModel || '').trim()
+        const script = String(cfg.voiceTtsScript || '').trim() || (mediaScript ? join(dirname(mediaScript), 'max_voice.py') : '')
+        if (!mediaPython) { finish({ ok: false, error: 'не найден Python (mediaPython)' }); return }
+        if (!script || !existsSync(script)) { finish({ ok: false, error: 'не найден max_voice.py' }); return }
+        if (!model || !existsSync(model)) { finish({ ok: false, error: 'не найдена модель TTS: ' + model }); return }
+        mkdtemp(join(tmpdir(), 'dsh-max-voice-')).then((d) => {
+          dir = d
+          const textPath = join(d, 'text.txt')
+          const wavPath = join(d, 'reply.wav')
+          const oggPath = join(d, 'reply.ogg')
+          writeFile(textPath, text, 'utf8').then(() => {
+            let speaker = String(cfg.voiceTtsVoice || 'xenia').trim().toLowerCase()
+            if (!VOICE_FEMALE.has(speaker)) speaker = 'xenia'
+            let tempo = Number(cfg.voiceTtsTempo)
+            if (!Number.isFinite(tempo) || tempo <= 0) tempo = 0.9
+            tempo = Math.max(0.25, Math.min(1.5, tempo))
+            let proc
+            try {
+              proc = spawn(mediaPython, ['-u', script, '--text-file', textPath, '--out', oggPath, '--wav', wavPath, '--model', model, '--speaker', speaker, '--tempo', String(tempo)], {
+                windowsHide: true,
+                stdio: ['ignore', 'pipe', 'pipe'],
+                env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', PYTHONUNBUFFERED: '1' },
+              })
+            } catch (e) { finish({ ok: false, error: 'spawn: ' + String(e).slice(0, 300) }); return }
+            let out = ''
+            let err = ''
+            const timeoutMs = Math.max(30000, (Number(cfg.voiceTtsTimeoutSec) || 300) * 1000)
+            const timer = setTimeout(() => {
+              try { proc.kill() } catch { /* ignore */ }
+              finish({ ok: false, error: 'TTS timeout ' + Math.round(timeoutMs / 1000) + ' c' })
+            }, timeoutMs)
+            timer.unref?.()
+            proc.stdout.on('data', (d) => { out += d.toString('utf8') })
+            proc.stderr.on('data', (d) => { err = (err + d.toString('utf8')).slice(-4000) })
+            proc.on('error', (e) => { clearTimeout(timer); finish({ ok: false, error: 'spawn: ' + e.message }) })
+            proc.on('close', (code) => {
+              clearTimeout(timer)
+              let parsed = null
+              for (const line of out.split(/\r?\n/)) {
+                if (line.trim().startsWith('{')) { try { parsed = JSON.parse(line) } catch { /* not the JSON line */ } }
+              }
+              if (!parsed) { finish({ ok: false, error: 'voice helper exit ' + code + ': ' + ((err || out).slice(-400) || 'no output') }); return }
+              if (parsed.ok !== true) { finish({ ok: false, error: String(parsed.error || 'voice helper error').slice(0, 500) }); return }
+              finish({ ok: true, path: parsed.path, wav: parsed.wav, format: parsed.format || 'ogg', duration: parsed.duration, tempo: parsed.tempo })
+            })
+          }).catch((e) => finish({ ok: false, error: String(e).slice(0, 300) }))
+        }).catch((e) => finish({ ok: false, error: String(e).slice(0, 300) }))
+      } catch (e) { finish({ ok: false, error: String(e).slice(0, 300) }) }
+    })
+  }
+
+  // multipart/form-data upload: field "data" with the audio bytes.
+  function httpsUploadMultipart(urlStr, field, filename, contentType, data) {
+    return new Promise((resolveUpload, rejectUpload) => {
+      let url
+      try { url = new URL(urlStr) } catch (e) { rejectUpload(e); return }
+      const boundary = '----dshmaxvoice' + randomUUID().replace(/-/g, '')
+      const safeName = String(filename).replace(/["\r\n]/g, '_')
+      const head = Buffer.from('--' + boundary + '\r\nContent-Disposition: form-data; name="' + field + '"; filename="' + safeName + '"\r\nContent-Type: ' + contentType + '\r\n\r\n', 'utf8')
+      const tail = Buffer.from('\r\n--' + boundary + '--\r\n', 'utf8')
+      const body = Buffer.concat([head, data, tail])
+      const req = https.request(url, {
+        method: 'POST',
+        headers: { 'content-type': 'multipart/form-data; boundary=' + boundary, 'content-length': body.length },
+        rejectUnauthorized: false,
+        timeout: 120000,
+      }, (res) => {
+        let raw = ''
+        res.setEncoding('utf8')
+        res.on('data', (c) => { raw += c })
+        res.on('end', () => {
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            // MAX answers a successful audio upload with the plain body "1"
+            // (not JSON); only a JSON object is worth keeping.
+            let parsed = {}
+            if (raw) { try { const j = JSON.parse(raw); if (j && typeof j === 'object') parsed = j } catch { /* plain "1" */ } }
+            resolveUpload(parsed)
+          } else rejectUpload(new Error('upload HTTP ' + res.statusCode + ' ' + raw.slice(0, 200)))
+        })
+      })
+      req.on('error', rejectUpload)
+      req.on('timeout', () => { req.destroy(new Error('MAX upload timeout')) })
+      req.end(body)
+    })
+  }
+
+  // POST /uploads?type=audio -> multipart "data" -> POST /messages with the
+  // audio attachment; retries while MAX reports attachment.not.ready.
+  async function sendMaxVoiceFile(token, chatId, filePath, format) {
+    const data = await readFile(filePath)
+    if (!data.length) throw new Error('empty voice file')
+    const up = await httpsJson('POST', 'https://platform-api2.max.ru/uploads?type=audio', { Authorization: token })
+    if (!up || !up.url) throw new Error('MAX upload: no url')
+    const upRes = await httpsUploadMultipart(String(up.url), 'data', format === 'wav' ? 'reply.wav' : 'reply.ogg', format === 'wav' ? 'audio/wav' : 'audio/ogg', data)
+    const attachToken = String(up.token || upRes?.token || upRes?.payload?.token || '').trim()
+    if (!attachToken) throw new Error('MAX upload: no token')
+    const delays = [1500, 3000, 4500, 6000, 8000, 10000, 12000]
+    let lastErr = null
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      try {
+        const msg = await httpsJson('POST', 'https://platform-api2.max.ru/messages?chat_id=' + encodeURIComponent(chatId), { Authorization: token }, { attachments: [{ type: 'audio', payload: { token: attachToken } }] })
+        return { msg, bytes: data.length }
+      } catch (e) {
+        lastErr = e
+        const msgText = String(e && e.message ? e.message : e)
+        if (!msgText.includes('attachment.not.ready') || attempt >= delays.length) throw e
+        await sleep(delays[attempt])
+      }
+    }
+    throw lastErr || new Error('MAX voice send failed')
+  }
+
+  async function sendMaxVoice(token, chatId, rawText) {
+    if (!token || !chatId) return
+    const text = normalizeVoiceText(rawText)
+    if (!text) { vlog('voice reply skipped: empty text after cleanup'); return }
+    const started = Date.now()
+    const res = await runVoiceHelper(text)
+    try {
+      if (!res.ok) { vlog('TTS failed', String(res.error || '').slice(0, 500)); return }
+      let sent = null
+      let lastError = null
+      try { sent = await sendMaxVoiceFile(token, chatId, res.path, res.format || 'ogg') }
+      catch (e) { lastError = e; vlog('send failed', res.format || 'ogg', String(e).slice(0, 300)) }
+      if (!sent && res.wav && res.wav !== res.path && existsSync(res.wav)) {
+        try { sent = await sendMaxVoiceFile(token, chatId, res.wav, 'wav') }
+        catch (e) { lastError = e; vlog('send failed', 'wav', String(e).slice(0, 300)) }
+      }
+      if (sent) vlog('voice reply sent', 'chars', text.length, 'format', res.format || 'ogg', 'tempo', res.tempo, 'durationSec', res.duration, 'bytes', sent.bytes, 'ms', Date.now() - started)
+      else vlog('voice reply NOT sent', String(lastError || '').slice(0, 300))
+    } finally {
+      if (res.dir) await rm(res.dir, { recursive: true, force: true }).catch(() => {})
+    }
+  }
+
   const sendMax = (token, chatId, text) => httpsJson('POST', 'https://platform-api2.max.ru/messages?chat_id=' + encodeURIComponent(chatId), { Authorization: token }, { text: String(text).slice(0, 4000) })
   const sendTg = (token, chatId, text) => httpsJson('POST', 'https://api.telegram.org/bot' + token + '/sendMessage', {}, { chat_id: chatId, text: String(text).slice(0, 4000) })
   function channelTarget(channel) {
@@ -723,12 +1267,24 @@ export async function apply(ctx, config) {
     if (channel === 'max') return sendMax(token, chatId, text)
     return sendTg(token, chatId, text)
   }
-  async function acceptFromChannel(channel, chatId, text, contentExtra) {
+  // Text reply first; then, if requested, the same answer as a MAX voice message.
+  async function deliverChannelAnswer(dest, text) {
+    let textOk = false
+    try { await channelSend(dest.channel, dest.chatId, text); textOk = true }
+    catch (e) { mlog('channel answer send failed', dest.channel, String(e).slice(0, 300)) }
+    if (dest.channel !== 'max' || !dest.voice || cfg.voiceReplyEnabled === false) return
+    const token = String(cfg.maxToken ?? '').trim()
+    if (!token) return
+    if (!textOk) mlog('text reply failed, still trying voice reply', 'chat', String(dest.chatId))
+    try { await sendMaxVoice(token, dest.chatId, text) }
+    catch (e) { vlog('voice reply unexpected error', String(e).slice(0, 300)) }
+  }
+  async function acceptFromChannel(channel, chatId, text, contentExtra, opts) {
     const targetId = channelTarget(channel)
     if (!targetId) throw new Error('не назначена сессия-адресат (укажи sessionId в настройках или назначь Адмирала)')
     const res = await deliver(targetId, text, false, contentExtra)
     if (!res.ok) throw new Error(res.reason)
-    channelPending.set(targetId, { channel, chatId })
+    channelPending.set(targetId, { channel, chatId, voice: Boolean(opts && opts.voice) })
     if (cfg.channelAck !== false) {
       const estMin = Math.min(5, Math.max(1, Math.round((45 + Math.ceil(text.length / 200) * 15) / 60)))
       const eta = estMin <= 1 ? '1–2 мин' : '≈' + estMin + ' мин'
@@ -771,7 +1327,9 @@ export async function apply(ctx, config) {
                 continue
               }
               if (!built || !built.text) continue
-              try { await acceptFromChannel('max', chatId, built.text, built.blocks) }
+              const voiceReply = maxWantsVoice(text, atts)
+              if (voiceReply) mlog('MAX voice reply requested', 'user', String(uid), 'chat', String(chatId))
+              try { await acceptFromChannel('max', chatId, built.text, built.blocks, { voice: voiceReply }) }
               catch (e) { if (chatId) await sendMax(token, chatId, 'DSH: ' + String(e).slice(0, 200)).catch(() => {}) }
             }
           } else {
@@ -866,7 +1424,7 @@ export async function apply(ctx, config) {
     const text = (channelAnswers.get(agent.id) ?? '').trim()
     channelAnswers.delete(agent.id)
     if (!text) return
-    channelSend(dest.channel, dest.chatId, text).catch(() => {})
+    deliverChannelAnswer(dest, text).catch((e) => mlog('channel answer delivery failed', String(e).slice(0, 300)))
   })
 
   function realtimePushMode(value) {
@@ -1885,6 +2443,20 @@ export async function apply(ctx, config) {
       for await (const chunk of req) body += chunk
       return body
     }
+    // TEMP diagnostics: capture client console errors to a log file.
+    ctx.effect(() => webServer.register({
+      kind: 'exact',
+      path: '/session-captain/client-diag',
+      handler: async (req, res) => {
+        if (!isLoopback(req)) { sendJson(res, 403, { ok: false }); return }
+        if (req.method !== 'POST') { sendJson(res, 405, { ok: false }); return }
+        try {
+          const text = await readBody(req)
+          appendFileSync(join(tmpdir(), 'session-captain-client-errors.log'), new Date().toISOString() + ' ' + String(text).slice(0, 24000) + '\n')
+          sendJson(res, 200, { ok: true })
+        } catch (e) { sendJson(res, 400, { ok: false }) }
+      },
+    }))
     async function resolveSessionCwd(sessionId) {
       const live = ctx.agents.get(sessionId)?.session.header.cwd
       if (live) return live
@@ -2406,5 +2978,18 @@ export async function apply(ctx, config) {
       }
     }
   })
-}
 
+  // Самообновление из GitHub: проверка релизов/тегов, баннер в интерфейсе
+  // («вышла новая версия — обновить?»), установка архива тега и hot reload.
+  createPluginUpdater(ctx, {
+    id: 'session-captain',
+    title: 'Капитан (dsh-session-captain-seologia)',
+    packageName: 'dsh-session-captain-seologia',
+    repo: 'vsduh/dsh-session-captain-seologia',
+    packageDir: dirname(fileURLToPath(import.meta.url)),
+    version: '0.8.0',
+    routes: '/session-captain/update',
+    toolPrefix: 'captain',
+    config: cfg,
+  })
+}

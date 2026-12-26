@@ -92,6 +92,18 @@ Critical (destructive) actions — interrupting, redirecting, or deleting a proj
 - A Captain can only control **live** sessions; archived sessions must be opened/resumed first.
 - The Settings page is informational; interactive control happens through the agent tools in chat.
 
+## Self-update from GitHub
+
+Starting with 0.8.0 the plugin checks GitHub for a newer version: about 10 seconds after start and then every 6 hours it reads the releases of https://github.com/vsduh/dsh-session-captain-seologia (falling back to the highest semver tag when there are no releases) and compares the newest version with its own `package.json` version using semver.
+
+- When a newer version exists, an in-app banner appears: «Доступно обновление плагина «Капитан (dsh-session-captain-seologia)»: вышла новая версия X — обновиться?» with **Обновить** and **Позже** buttons and a "Что нового" link (the release body). "Позже" hides the notice until the next version.
+- **Обновить** downloads the tag archive from codeload.github.com, verifies `package.json` name/version inside it, replaces the plugin files (identical files are skipped; local files such as `memory/*.local.md` are never deleted) and calls DSH HMR (`ctx.hmr.runExclusive(() => hmr.reconcileProfile())`) to hot-reload the plugin. If HMR is unavailable, the banner asks to restart DeepSeek Harness.
+- Agent tools `captain_update_status` and `captain_update_install` expose the same check/install; the model is told about an available update through a short system-prompt section. Installation is only started with the user's consent.
+
+Optional config keys in the `session-captain` block: `updateCheckEnabled` (default `true`), `updateCheckIntervalMinutes` (`360`, minimum 5), `updateCheckStartDelaySec` (`10`), `githubToken` (private repositories / API limits). State and log: `%USERPROFILE%\.dsh\plugin-updates\`.
+
+To publish a version: bump `version` in `package.json`, commit, tag `vX.Y.Z`, push the tag and create a GitHub Release with that tag; its body is shown as "Что нового". Users who already have 0.8.0+ need no manual action; users of older versions must install the updated release once by hand (release zip → Plugins → Add plugin → local directory).
+
 ## Disclaimer
 
 The plugin is provided as is. The author assumes no obligations for the consequences the user may incur as a result of any scenarios of its use.
